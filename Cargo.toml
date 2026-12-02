@@ -4,6 +4,7 @@ resolver = "2"
 members = [
     "core",
     "tools/peleng-data",
+    "tools/peleng-transit",
 ]
 exclude = [
     "spike/trust-engine",

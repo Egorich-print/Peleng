@@ -191,8 +191,9 @@ class MainActivity : ComponentActivity() {
                 .zoom(15.0)
                 .tilt(45.0)
                 .build()
+            val metroJson = PackageStore.metro(this@MainActivity)?.readText()
             m.setStyle(Style.Builder().fromJson(PelengMap.styleJson(this, PackageStore.pmtiles(this)?.path))) {
-                PelengMap.install(m)
+                PelengMap.install(m, metroJson)
                 styleReady = true
             }
         }

@@ -383,6 +383,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "peleng-transit"
+version = "0.1.0"
+dependencies = [
+ "osmpbf",
+]
+
+[[package]]
 name = "peleng-trust"
 version = "0.1.0"
 

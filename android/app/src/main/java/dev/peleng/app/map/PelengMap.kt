@@ -5,6 +5,7 @@ import android.content.Context
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.LineLayer
+import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.PropertyFactory
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
@@ -17,6 +18,7 @@ object PelengMap {
     const val SELF_SRC = "peleng-self-src"
     const val DEST_SRC = "peleng-dest-src"
     const val ROUTE_SRC = "peleng-route-src"
+    const val METRO_SRC = "peleng-metro-src"
 
     fun styleJson(ctx: Context, pmtilesPath: String?): String {
         if (pmtilesPath == null) {
@@ -27,7 +29,7 @@ object PelengMap {
         return raw.replace("%%PMTILES%%", "file://$pmtilesPath")
     }
 
-    fun install(map: MapLibreMap) {
+    fun install(map: MapLibreMap, metroJson: String? = null) {
         val style = map.style ?: return
         if (style.getSource(SELF_SRC) != null) return
         val empty = FeatureCollection.fromFeatures(arrayOf<Feature>())
@@ -66,6 +68,37 @@ object PelengMap {
                 PropertyFactory.circleStrokeColor("#000000"),
             )
         )
+        if (metroJson != null && style.getSource(METRO_SRC) == null) {
+            try {
+                style.addSource(GeoJsonSource(METRO_SRC, metroJson))
+                val casing = LineLayer("peleng-metro-casing", METRO_SRC).withProperties(
+                    PropertyFactory.lineColor("#000000"),
+                    PropertyFactory.lineWidth(5f),
+                    PropertyFactory.lineOpacity(0.85f),
+                    PropertyFactory.lineCap(org.maplibre.android.style.layers.Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(org.maplibre.android.style.layers.Property.LINE_JOIN_ROUND),
+                )
+                val line = LineLayer("peleng-metro", METRO_SRC).withProperties(
+                    PropertyFactory.lineColor(Expression.get("colour")),
+                    PropertyFactory.lineWidth(3f),
+                    PropertyFactory.lineOpacity(0.95f),
+                    PropertyFactory.lineCap(org.maplibre.android.style.layers.Property.LINE_CAP_ROUND),
+                    PropertyFactory.lineJoin(org.maplibre.android.style.layers.Property.LINE_JOIN_ROUND),
+                )
+                val station = CircleLayer("peleng-metro-station", METRO_SRC).withProperties(
+                    PropertyFactory.circleRadius(3f),
+                    PropertyFactory.circleColor("#F5F5F5"),
+                    PropertyFactory.circleStrokeWidth(1.5f),
+                    PropertyFactory.circleStrokeColor("#000000"),
+                )
+                station.setFilter(Expression.eq(Expression.get("kind"), "station"))
+                style.addLayerBelow(casing, "road-label")
+                style.addLayerBelow(line, "road-label")
+                style.addLayerBelow(station, "road-label")
+            } catch (e: Exception) {
+                android.util.Log.e("Peleng", "metro layer failed", e)
+            }
+        }
     }
 
     fun updateSelf(map: MapLibreMap, lat: Double, lon: Double, color: String) {

@@ -22,6 +22,8 @@ import java.util.zip.ZipInputStream
  */
 object PackageInstaller {
     private val REQUIRED = listOf("manifest.json", "moscow.pmtiles", "places.db", "walk.bin")
+    private val OPTIONAL = listOf("metro.geojson")
+    private val ALL = REQUIRED + OPTIONAL
 
     data class Info(val name: String, val bbox: String, val bytes: Long)
 
@@ -64,12 +66,12 @@ object PackageInstaller {
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     val base = entry.name.substringAfterLast('/')
-                    if (!entry.isDirectory && base in REQUIRED) {
+                    if (!entry.isDirectory && base in ALL) {
                         FileOutputStream(File(tmp, base)).use { out ->
                             zip.copyTo(out, 1 shl 20)
                         }
                         seen++
-                        progress(seen / 4f * 0.7f, "РАСПАКОВКА " + seen + "/4")
+                        progress(seen / 5f * 0.7f, "РАСПАКОВКА " + seen + "/5")
                     }
                     zip.closeEntry()
                 }
@@ -85,11 +87,19 @@ object PackageInstaller {
                 ?: throw IllegalArgumentException("в manifest.json нет files")
             var total = 0L
             var checked = 0
-            for (name in REQUIRED) {
+            for (name in ALL.distinct()) {
                 if (name == "manifest.json") continue
-                val meta = files.optJSONObject(name)
-                    ?: throw IllegalArgumentException("в manifest.json нет " + name)
                 val f = File(tmp, name)
+                val meta = files.optJSONObject(name)
+                if (!f.isFile) {
+                    if (name in REQUIRED || meta != null) {
+                        throw IllegalArgumentException("в zip нет " + name)
+                    }
+                    continue
+                }
+                if (meta == null) {
+                    throw IllegalArgumentException("в manifest.json нет " + name)
+                }
                 val expectedBytes = meta.optLong("bytes", -1)
                 if (expectedBytes < 0 || f.length() != expectedBytes) {
                     throw IllegalArgumentException("размер " + name + " не совпадает")
@@ -101,7 +111,7 @@ object PackageInstaller {
                 }
                 total += f.length()
                 checked++
-                progress(0.7f + checked / 3f * 0.29f, "ПРОВЕРКА " + name)
+                progress(0.7f + checked / 4f * 0.29f, "ПРОВЕРКА " + name)
             }
 
             if (old.exists()) old.deleteRecursively()

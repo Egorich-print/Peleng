@@ -27,11 +27,15 @@ java -Xmx6g -jar "$ROOT/data/tools/planetiler.jar" custom \
   --maxzoom="$MAXZOOM" \
   --force
 
+echo "== metro overlay"
+cargo run --release --manifest-path "$ROOT/Cargo.toml" -p peleng-transit -- \
+  --pbf "$PBF" --out "$OUT/metro.geojson"
+
 python3 - "$OUT" <<'PY'
 import hashlib, json, os, sys, time
 out = sys.argv[1]
 files = {}
-for name in ("moscow.pmtiles", "places.db", "walk.bin"):
+for name in ("moscow.pmtiles", "places.db", "walk.bin", "metro.geojson"):
     p = os.path.join(out, name)
     h = hashlib.sha256()
     with open(p, "rb") as f:
@@ -40,7 +44,7 @@ for name in ("moscow.pmtiles", "places.db", "walk.bin"):
     files[name] = {"bytes": os.path.getsize(p), "sha256": h.hexdigest()}
 manifest = {
     "package": "moscow",
-    "version": 1,
+    "version": 3,
     "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     "bbox": [55.40, 36.80, 56.10, 38.20],
     "data": "OpenStreetMap, ODbL 1.0",

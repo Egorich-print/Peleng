@@ -20,6 +20,7 @@ object PackageStore {
     fun pmtiles(ctx: Context): File? = file(ctx, "moscow.pmtiles")
     fun placesDb(ctx: Context): File? = file(ctx, "places.db")
     fun walkGraph(ctx: Context): File? = file(ctx, "walk.bin")
+    fun metro(ctx: Context): File? = file(ctx, "metro.geojson")
 
     private fun file(ctx: Context, name: String): File? {
         val f = File(dir(ctx), name)

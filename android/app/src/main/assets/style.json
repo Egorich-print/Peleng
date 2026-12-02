@@ -36,33 +36,6 @@
       }
     },
     {
-      "id": "building",
-      "type": "fill-extrusion",
-      "source": "osm",
-      "source-layer": "building",
-      "minzoom": 13,
-      "paint": {
-        "fill-extrusion-color": "#1A1A1A",
-        "fill-extrusion-height": [
-          "*",
-          [
-            "coalesce",
-            [
-              "to-number",
-              [
-                "get",
-                "levels"
-              ]
-            ],
-            3
-          ],
-          3
-        ],
-        "fill-extrusion-base": 0,
-        "fill-extrusion-opacity": 1
-      }
-    },
-    {
       "id": "road-minor",
       "type": "line",
       "source": "osm",
@@ -217,6 +190,33 @@
           2,
           2
         ]
+      }
+    },
+    {
+      "id": "building",
+      "type": "fill-extrusion",
+      "source": "osm",
+      "source-layer": "building",
+      "minzoom": 13,
+      "paint": {
+        "fill-extrusion-color": "#1A1A1A",
+        "fill-extrusion-height": [
+          "*",
+          [
+            "coalesce",
+            [
+              "to-number",
+              [
+                "get",
+                "levels"
+              ]
+            ],
+            3
+          ],
+          3
+        ],
+        "fill-extrusion-base": 0,
+        "fill-extrusion-opacity": 1
       }
     },
     {
