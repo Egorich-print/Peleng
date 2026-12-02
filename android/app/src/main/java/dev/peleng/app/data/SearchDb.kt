@@ -48,9 +48,11 @@ class SearchDb(private val file: File) {
             return parts.all { t -> words.any { w -> w.startsWith(t) } }
         }
 
-        // Android 16's FTS4 returns nothing for "a AND b" queries, even
-        // without prefixes. Query the longest token as a single FTS prefix
-        // and filter the remaining tokens in Kotlin.
+        // A multi-token MATCH returned nothing on the test phone, while the
+        // shipped database answers "метро* AND люблино*" with 19 rows on the
+        // host (SQLite 3.54.1): FTS4 supports AND, and the exact cause of the
+        // discrepancy is not established. Keep the single-token strategy as a
+        // robustness and result-size measure, not as a platform workaround.
         fun runSearch(parts: List<String>): List<Place> {
             if (parts.isEmpty()) return emptyList()
             val ftsToken = parts.maxByOrNull { it.length } ?: return emptyList()
