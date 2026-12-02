@@ -3,8 +3,14 @@ package dev.peleng.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.location.GnssStatus
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import android.view.Gravity
 import androidx.activity.ComponentActivity
@@ -53,6 +59,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import dev.peleng.app.core.RouteBridge
+import dev.peleng.app.core.TrustBridge
 import dev.peleng.app.data.PackageInstaller
 import dev.peleng.app.data.PackageStore
 import dev.peleng.app.data.Place
@@ -98,6 +105,56 @@ class MainActivity : ComponentActivity() {
     private var installProgress by mutableStateOf(0f)
     private var installStage by mutableStateOf("")
     private var installError by mutableStateOf<String?>(null)
+    private var previewEngine: Long = 0L
+    private var previewLm: LocationManager? = null
+    private var previewCn0 = 32.0
+    private var previewRegistered = false
+    private var centeredOnFix = false
+
+    private val previewGnss = object : GnssStatus.Callback() {
+        override fun onSatelliteStatusChanged(status: GnssStatus) {
+            val values = ArrayList<Double>(status.satelliteCount)
+            for (i in 0 until status.satelliteCount) {
+                if (status.usedInFix(i)) values.add(status.getCn0DbHz(i).toDouble())
+            }
+            if (values.isNotEmpty()) {
+                values.sort()
+                previewCn0 = values[values.size / 2]
+            }
+        }
+    }
+
+    private val previewListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            if (previewEngine == 0L) return
+            val mock = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                location.isMock
+            } else {
+                @Suppress("DEPRECATION")
+                location.isFromMockProvider
+            }
+            val packed = TrustBridge.update(
+                previewEngine,
+                location.elapsedRealtimeNanos / 1_000_000,
+                location.latitude,
+                location.longitude,
+                if (location.hasAccuracy()) location.accuracy.toDouble() else 50.0,
+                previewCn0,
+                mock,
+            )
+            val state = packed and 0xFF
+            val accepted = (packed shr 8) and 1
+            val reason = (packed shr 16) and 0xFF
+            val lat = TrustBridge.lat(previewEngine).takeUnless { it.isNaN() }
+            val lon = TrustBridge.lon(previewEngine).takeUnless { it.isNaN() }
+            NavState.engine(state, accepted == 1, reason, lat, lon, location.accuracy)
+        }
+
+        @Deprecated("Deprecated in API 29")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+    }
     private var initialQuery by mutableStateOf("")
 
     private val fineLocationGranted: Boolean
@@ -153,6 +210,7 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.RequestMultiplePermissions()
             ) { result ->
                 hasLocation = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
+                if (hasLocation) startPreview()
             }
             val zipPicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
@@ -198,10 +256,16 @@ class MainActivity : ComponentActivity() {
                         launcher.launch(requiredPermissions())
                     } else {
                         follow = true
+                        stopPreview()
                         NavigationService.start(this@MainActivity)
                     }
                 },
-                onStop = { NavigationService.stop(this@MainActivity) },
+                onStop = {
+                    NavigationService.stop(this@MainActivity)
+                    window.decorView.postDelayed({
+                        if (!NavState.flow.value.active) startPreview()
+                    }, 1500)
+                },
                 onRecenter = { follow = true },
                 onClearRoute = {
                     route = null
@@ -238,9 +302,11 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         mapView.onResume()
         hasLocation = fineLocationGranted
+        if (fineLocationGranted && !NavState.flow.value.active) startPreview()
     }
 
     override fun onPause() {
+        stopPreview()
         mapView.onPause()
         super.onPause()
     }
@@ -251,6 +317,11 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopPreview()
+        if (previewEngine != 0L) {
+            TrustBridge.destroy(previewEngine)
+            previewEngine = 0L
+        }
         if (graphHandle != 0L) {
             RouteBridge.closeGraph(graphHandle)
             graphHandle = 0L
@@ -328,11 +399,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun select(place: Place) {
+        centeredOnFix = true
         val s = NavState.flow.value
         routeOrigin = if (s.lat != null && s.lon != null) {
             s.lat to s.lon
         } else {
-            mapState?.cameraPosition?.target?.let { it.latitude to it.longitude }
+            mapState?.cameraPosition?.target?.let { it.latitude to it.longitude } ?: (55.7539 to 37.6208)
         }
         selected = place
         route = null
@@ -342,6 +414,33 @@ class MainActivity : ComponentActivity() {
         PelengMap.updateRoute(m, emptyList())
         PelengMap.updateDestination(m, place.lat, place.lon)
         m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(place.lat, place.lon), 16.5), 400)
+    }
+
+    private fun startPreview() {
+        if (previewRegistered || NavState.flow.value.active) return
+        if (!fineLocationGranted) return
+        if (previewEngine == 0L) previewEngine = TrustBridge.create()
+        val lm = getSystemService(LocationManager::class.java) ?: return
+        previewLm = lm
+        try {
+            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, previewListener, Looper.getMainLooper())
+            lm.registerGnssStatusCallback(previewGnss, Handler(Looper.getMainLooper()))
+            previewRegistered = true
+        } catch (_: SecurityException) {
+        }
+    }
+
+    private fun stopPreview() {
+        if (!previewRegistered) return
+        previewRegistered = false
+        try {
+            previewLm?.removeUpdates(previewListener)
+        } catch (_: SecurityException) {
+        }
+        try {
+            previewLm?.unregisterGnssStatusCallback(previewGnss)
+        } catch (_: Exception) {
+        }
     }
 
     private fun graph(): Long {
@@ -361,18 +460,33 @@ class MainActivity : ComponentActivity() {
         val startLon = snap.lon ?: routeOrigin?.second ?: 37.6208
         lifecycleScope.launch {
             var missing = false
+            var outside = false
             val array = withContext(Dispatchers.Default) {
                 val h = graph()
                 if (h == 0L) {
                     missing = true
                     null
                 } else {
-                    RouteBridge.route(h, startLat, startLon, place.lat, place.lon)
+                    val sn = RouteBridge.nearest(h, startLat, startLon)
+                    val dn = RouteBridge.nearest(h, place.lat, place.lon)
+                    if (sn == null || dn == null ||
+                        Geo.distanceM(startLat, startLon, sn[0], sn[1]) > 3_000 ||
+                        Geo.distanceM(place.lat, place.lon, dn[0], dn[1]) > 3_000
+                    ) {
+                        outside = true
+                        null
+                    } else {
+                        RouteBridge.route(h, startLat, startLon, place.lat, place.lon)
+                    }
                 }
             }
             busy = false
             if (missing) {
                 message = "ПАКЕТ ДАННЫХ НЕ НАЙДЕН"
+                return@launch
+            }
+            if (outside) {
+                message = "ТОЧКА ВНЕ ЗОНЫ ПЕШЕХОДНОГО ГРАФА"
                 return@launch
             }
             if (array == null || array.isEmpty()) {
@@ -430,16 +544,22 @@ private fun PelengScreen(
     val keyboard = LocalSoftwareKeyboardController.current
     var query by remember { mutableStateOf(initialQuery) }
     var results by remember { mutableStateOf<List<Place>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    val resultsScroll = rememberScrollState()
+    LaunchedEffect(results) { resultsScroll.scrollTo(0) }
     val trust = TrustStateUi.of(snap.state)
 
     LaunchedEffect(query) {
         val q = query.trim()
         if (q.length < 2) {
             results = emptyList()
+            searching = false
             return@LaunchedEffect
         }
+        searching = true
         delay(180)
         results = withContext(Dispatchers.IO) { search(q) }
+        searching = false
     }
 
     LaunchedEffect(styleReady, map, snap.lat, snap.lon, snap.state, follow, snap.active) {
@@ -539,7 +659,7 @@ private fun PelengScreen(
                         .fillMaxWidth()
                         .heightIn(max = 260.dp)
                         .background(Tokens.raise)
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(resultsScroll)
                 ) {
                     results.forEach { p ->
                         Row(
@@ -562,6 +682,14 @@ private fun PelengScreen(
                         }
                     }
                 }
+            }
+
+            if (query.trim().length >= 2 && results.isEmpty() && !searching) {
+                BasicText(
+                    "НИЧЕГО НЕ НАЙДЕНО",
+                    style = MonoSmall.copy(color = Tokens.warn),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
             }
 
             if (!packageReady) {
