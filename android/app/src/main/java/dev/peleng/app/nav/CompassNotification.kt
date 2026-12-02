@@ -29,8 +29,8 @@ object CompassNotification {
         rv.setImageViewBitmap(R.id.compass_arrow, arrow(trust, bearingDeg.toFloat()))
         val az = ((bearingDeg % 360.0 + 360.0) % 360.0).roundToInt()
         val dist = distanceM?.let { formatDistance(it) } ?: "—"
-        rv.setTextViewText(R.id.compass_line1, "$az\u00B0  ·  $dist  ·  ${trustRole(snap.state)}")
-        rv.setTextViewText(R.id.compass_line2, snap.destinationName ?: "ПЕЛЕНГ · ${trust.label}")
+        rv.setTextViewText(R.id.compass_line1, "$az\u00B0 · $dist")
+        rv.setTextViewText(R.id.compass_line2, trustRole(snap.state) + " · " + (snap.destinationName ?: "ПЕЛЕНГ"))
         rv.setTextColor(R.id.compass_line1, trust.color.toArgb())
         rv.setTextColor(R.id.compass_line2, Color.parseColor("#8A8A8A"))
 
