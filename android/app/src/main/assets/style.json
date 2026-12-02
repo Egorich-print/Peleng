@@ -27,38 +27,10 @@
       }
     },
     {
-      "id": "waterway",
-      "type": "line",
-      "source": "osm",
-      "source-layer": "waterway",
-      "paint": {
-        "line-color": "#06121A",
-        "line-width": [
-          "step",
-          [
-            "zoom"
-          ],
-          1,
-          12,
-          2
-        ]
-      }
-    },
-    {
       "id": "landcover",
       "type": "fill",
       "source": "osm",
       "source-layer": "landcover",
-      "paint": {
-        "fill-color": "#0A120A",
-        "fill-opacity": 0.9
-      }
-    },
-    {
-      "id": "park",
-      "type": "fill",
-      "source": "osm",
-      "source-layer": "park",
       "paint": {
         "fill-color": "#0A120A"
       }
@@ -72,21 +44,21 @@
       "paint": {
         "fill-extrusion-color": "#1A1A1A",
         "fill-extrusion-height": [
-          "coalesce",
+          "*",
           [
-            "get",
-            "render_height"
+            "coalesce",
+            [
+              "to-number",
+              [
+                "get",
+                "levels"
+              ]
+            ],
+            3
           ],
-          8
+          3
         ],
-        "fill-extrusion-base": [
-          "coalesce",
-          [
-            "get",
-            "render_min_height"
-          ],
-          0
-        ],
+        "fill-extrusion-base": 0,
         "fill-extrusion-opacity": 1
       }
     },
@@ -103,8 +75,10 @@
           "class"
         ],
         [
-          "minor",
+          "residential",
+          "unclassified",
           "service",
+          "living_street",
           "track"
         ],
         true,
@@ -219,7 +193,7 @@
       "type": "line",
       "source": "osm",
       "source-layer": "transportation",
-      "minzoom": 15,
+      "minzoom": 14,
       "filter": [
         "match",
         [
@@ -227,7 +201,11 @@
           "class"
         ],
         [
-          "path"
+          "footway",
+          "path",
+          "steps",
+          "pedestrian",
+          "cycleway"
         ],
         true,
         false
@@ -250,15 +228,8 @@
       "layout": {
         "symbol-placement": "line",
         "text-field": [
-          "coalesce",
-          [
-            "get",
-            "name"
-          ],
-          [
-            "get",
-            "ref"
-          ]
+          "get",
+          "name"
         ],
         "text-font": [
           "NotoSansRegular"

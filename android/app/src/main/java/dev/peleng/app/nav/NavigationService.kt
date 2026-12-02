@@ -84,7 +84,7 @@ class NavigationService : Service(), LocationListener {
             }
             else -> startNavigation()
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startNavigation() {
@@ -97,10 +97,18 @@ class NavigationService : Service(), LocationListener {
         }
         running = true
         NavState.active(true)
-        startForeground(
-            CompassNotification.NOTIFICATION_ID,
-            CompassNotification.build(this, NavState.flow.value, 0.0, null),
-        )
+        try {
+            startForeground(
+                CompassNotification.NOTIFICATION_ID,
+                CompassNotification.build(this, NavState.flow.value, 0.0, null),
+            )
+        } catch (e: Exception) {
+            android.util.Log.e("Peleng", "startForeground failed", e)
+            running = false
+            NavState.active(false)
+            stopSelf()
+            return
+        }
         try {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, this, Looper.getMainLooper())
         } catch (_: SecurityException) {

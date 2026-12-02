@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Builds the Moscow package: PMTiles (planetiler) + places.db + walk.bin.
+# Builds the Moscow package: PMTiles + places.db + walk.bin.
+#
+# The tile schema is local (tools/peleng-tiles/schema.yml) and needs no
+# auxiliary downloads: every layer is derived from the OSM extract.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PBF="${PBF:-$ROOT/data/osm/cfo.osm.pbf}"
 OUT="${OUT:-$ROOT/data/pkg}"
 BBOX="${BBOX:-55.50,37.25,55.95,38.05}"       # min_lat,min_lon,max_lat,max_lon
-PLANETILER_BOUNDS="${PLANETILER_BOUNDS:-37.25,55.50,38.05,55.95}"  # w,s,e,n
+TILE_BBOX="${TILE_BBOX:-37.25,55.50,38.05,55.95}"  # w,s,e,n
 MAXZOOM="${MAXZOOM:-14}"
 
 mkdir -p "$OUT"
@@ -16,16 +19,13 @@ echo "== search database and pedestrian graph"
 cargo run --release --manifest-path "$ROOT/Cargo.toml" -p peleng-data -- \
   --pbf "$PBF" --out "$OUT" --bbox "$BBOX"
 
-if [ ! -f "$OUT/moscow.pmtiles" ] || [ "${REBUILD_TILES:-0}" = "1" ]; then
-  echo "== vector tiles"
-  java -Xmx6g -jar "$ROOT/data/tools/planetiler.jar" \
-    --osm-path="$PBF" \
-    --output="$OUT/moscow.pmtiles" \
-    --maxzoom="$MAXZOOM" \
-    --bounds="$PLANETILER_BOUNDS" \
-    --download \
-    --force
-fi
+echo "== vector tiles (custom Peleng schema, OSM only)"
+java -Xmx6g -jar "$ROOT/data/tools/planetiler.jar" custom \
+  --schema="$ROOT/tools/peleng-tiles/schema.yml" \
+  --output="$OUT/moscow.pmtiles" \
+  --bounds="$TILE_BBOX" \
+  --maxzoom="$MAXZOOM" \
+  --force
 
 python3 - "$OUT" <<'PY'
 import hashlib, json, os, sys, time

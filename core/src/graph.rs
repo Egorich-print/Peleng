@@ -292,6 +292,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn routes_over_the_moscow_graph_if_present() {
+        let path = std::path::Path::new("../data/pkg/walk.bin");
+        if !path.exists() {
+            return;
+        }
+        let bytes = std::fs::read(path).expect("read graph");
+        let g = Graph::from_bytes(&bytes).expect("parse graph");
+        let (len, pts) = g
+            .route((55.7539, 37.6208), (55.7765, 37.5816))
+            .expect("route Red Square -> Belorussky");
+        assert!(len > 2_500.0 && len < 9_000.0, "len={len}");
+        assert!(pts.len() > 10, "points={}", pts.len());
+    }
+
+    #[test]
     fn haversine_is_sane() {
         // Red Square to Belorussky station is roughly 3.2 km.
         let d = haversine_m(55.7539, 37.6208, 55.7765, 37.5816);

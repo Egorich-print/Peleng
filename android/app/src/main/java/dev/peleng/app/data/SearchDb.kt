@@ -34,11 +34,16 @@ class SearchDb(private val file: File) {
             .split(Regex("\\s+"))
             .filter { it.isNotBlank() }
         if (tokens.isEmpty()) return emptyList()
-        val match = tokens.joinToString(" AND ") { "\"" + it.replace("\"", "\"\"") + "\"*" }
-        val sql = "SELECT name, kind, lat, lon FROM places WHERE places MATCH ? ORDER BY rank LIMIT ?"
+        // FTS4 grammar on Android 14: a prefix is "term*" without quotes.
+        val match = tokens.mapNotNull { token ->
+            val cleaned = token.filter { it.isLetterOrDigit() }
+            if (cleaned.isBlank()) null else "$cleaned*"
+        }.joinToString(" AND ")
+        if (match.isBlank()) return emptyList()
+        val sql = "SELECT name, kind, lat, lon FROM places WHERE places MATCH ? ORDER BY prio, length(name) LIMIT ?"
         val out = ArrayList<Place>()
         try {
-            open()?.rawQuery(sql, arrayOf(match, limit.toString()))?.use { c ->
+            open()?.rawQuery(sql, arrayOf(match, (limit * 6).toString()))?.use { c ->
                 while (c.moveToNext()) {
                     out.add(
                         Place(
@@ -53,7 +58,7 @@ class SearchDb(private val file: File) {
         } catch (_: Exception) {
             return emptyList()
         }
-        return out
+        return out.distinctBy { it.name }.take(limit)
     }
 
     fun close() {

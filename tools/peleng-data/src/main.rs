@@ -228,21 +228,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut conn = Connection::open(&db_path)?;
     conn.execute_batch(
         "PRAGMA journal_mode=OFF; PRAGMA synchronous=OFF;
+         DROP TABLE IF EXISTS places;
+         DROP TABLE IF EXISTS meta;
          CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
-         CREATE VIRTUAL TABLE places USING fts5(
-            text, name, kind, lat UNINDEXED, lon UNINDEXED,
-            tokenize = 'unicode61 remove_diacritics 0'
+         CREATE VIRTUAL TABLE places USING fts4(
+            text, name, kind, prio, lat, lon,
+            tokenize='unicode61',
+            notindexed=kind, notindexed=prio, notindexed=lat, notindexed=lon
          );",
     )?;
     {
         let tx = conn.transaction()?;
         {
             let mut ins = tx.prepare(
-                "INSERT INTO places(text, name, kind, lat, lon) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO places(text, name, kind, prio, lat, lon) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for p in &place_nodes {
                 let text = normalize(&p.name);
-                ins.execute(params![text, p.name, p.kind, p.lat, p.lon])?;
+                ins.execute(params![text, p.name, p.kind, prio(&p.kind), p.lat, p.lon])?;
             }
             for w in &place_ways {
                 let mut lat = 0.0;
@@ -264,7 +267,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     continue;
                 }
                 let text = normalize(&w.name);
-                ins.execute(params![text, w.name, w.kind, lat, lon])?;
+                ins.execute(params![text, w.name, w.kind, prio(&w.kind), lat, lon])?;
             }
         }
         tx.commit()?;
@@ -363,6 +366,17 @@ fn parse_args() -> Result<Args, Box<dyn std::error::Error>> {
             max_lon,
         },
     })
+}
+
+fn prio(kind: &str) -> i64 {
+    match kind {
+        "footway" | "path" | "pedestrian" | "steps" | "living_street" | "residential"
+        | "unclassified" | "service" | "tertiary" | "secondary" | "primary" | "track"
+        | "cycleway" | "crossing" | "corridor" => 0,
+        "address" => 1,
+        "place" => 2,
+        _ => 3,
+    }
 }
 
 fn normalize(s: &str) -> String {
@@ -482,6 +496,7 @@ fn build_graph(
     w.write_all(&bounds.max_lon.to_le_bytes())?;
     w.write_all(&(nx as u32).to_le_bytes())?;
     w.write_all(&(ny as u32).to_le_bytes())?;
+    w.write_all(&0u32.to_le_bytes())?;
     w.write_all(&0u32.to_le_bytes())?;
     for v in &cell_counts {
         w.write_all(&v.to_le_bytes())?;

@@ -86,7 +86,9 @@ class MainActivity : ComponentActivity() {
     private var busy by mutableStateOf(false)
     private var message by mutableStateOf<String?>(null)
     private var selected by mutableStateOf<Place?>(null)
+    private var routeOrigin: Pair<Double, Double>? = null
     private var hasLocation by mutableStateOf(false)
+    private var initialQuery by mutableStateOf("")
 
     private val fineLocationGranted: Boolean
         get() = ContextCompat.checkSelfPermission(
@@ -97,6 +99,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hasLocation = fineLocationGranted
+        initialQuery = intent?.getStringExtra("query").orEmpty()
         MapLibre.getInstance(this)
         mapView = MapView(this)
         mapView.onCreate(savedInstanceState)
@@ -122,6 +125,10 @@ class MainActivity : ComponentActivity() {
                 PelengMap.install(m)
                 styleReady = true
             }
+        }
+
+        if (fineLocationGranted && intent?.getBooleanExtra("navigate", false) == true) {
+            NavigationService.start(this)
         }
 
         setContent {
@@ -150,6 +157,7 @@ class MainActivity : ComponentActivity() {
                 map = mapState,
                 styleReady = styleReady,
                 mapView = mapView,
+                initialQuery = initialQuery,
                 search = { q -> searchDb?.search(q) ?: emptyList() },
                 onRequestPermissions = { launcher.launch(requiredPermissions()) },
                 onSelect = { place -> select(place) },
@@ -220,6 +228,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun select(place: Place) {
+        val s = NavState.flow.value
+        routeOrigin = if (s.lat != null && s.lon != null) {
+            s.lat to s.lon
+        } else {
+            mapState?.cameraPosition?.target?.let { it.latitude to it.longitude }
+        }
         selected = place
         route = null
         follow = false
@@ -240,8 +254,8 @@ class MainActivity : ComponentActivity() {
         busy = true
         message = null
         val snap = NavState.flow.value
-        val startLat = snap.lat ?: mapState?.cameraPosition?.target?.latitude ?: 55.7539
-        val startLon = snap.lon ?: mapState?.cameraPosition?.target?.longitude ?: 37.6208
+        val startLat = snap.lat ?: routeOrigin?.first ?: 55.7539
+        val startLon = snap.lon ?: routeOrigin?.second ?: 37.6208
         lifecycleScope.launch {
             val array = withContext(Dispatchers.Default) {
                 val h = RouteBridge.openGraph(graph.path)
@@ -288,6 +302,7 @@ private fun PelengScreen(
     map: MapLibreMap?,
     styleReady: Boolean,
     mapView: MapView,
+    initialQuery: String,
     search: (String) -> List<Place>,
     onRequestPermissions: () -> Unit,
     onSelect: (Place) -> Unit,
@@ -299,7 +314,7 @@ private fun PelengScreen(
 ) {
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    var query by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf(initialQuery) }
     var results by remember { mutableStateOf<List<Place>>(emptyList()) }
     val trust = TrustStateUi.of(snap.state)
 
@@ -323,7 +338,9 @@ private fun PelengScreen(
             m.cameraPosition = CameraPosition.Builder(m.cameraPosition)
                 .target(LatLng(lat, lon))
                 .tilt(45.0)
+                .zoom(16.5)
                 .build()
+            android.util.Log.i("Peleng", "camera tilt=${m.cameraPosition.tilt} zoom=${m.cameraPosition.zoom}")
         }
     }
 
@@ -415,7 +432,7 @@ private fun PelengScreen(
                             Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    query = p.name
+                                    query = ""
                                     results = emptyList()
                                     focus.clearFocus()
                                     keyboard?.hide()
@@ -525,6 +542,8 @@ private fun PelengScreen(
                         PButton("СТОП", Tokens.glitch, Tokens.void, onClick = onStop)
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                BasicText("© OPENSTREETMAP · ODbL 1.0", style = MonoSmall.copy(fontSize = 9.sp))
             }
         }
     }

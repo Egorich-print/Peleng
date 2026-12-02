@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Minimal Peleng basemap schema: only OpenStreetMap, no auxiliary downloads.
+schema_name: Peleng Moscow
+schema_description: Offline basemap for Peleng (streets, buildings, water, labels)
+attribution: <a href="https://www.openstreetmap.org/copyright">© OpenStreetMap contributors</a>, ODbL 1.0
+version: 1
+is_overlay: false
+
+sources:
+  osm:
+    type: osm
+    local_path: data/osm/cfo.osm.pbf
+
+layers:
+  - id: water
+    features:
+      - source: osm
+        geometry: polygon
+        include_when:
+          natural: [water, bay, strait]
+          waterway: [riverbank]
+          landuse: [reservoir, basin]
+        min_zoom: 6
+        attributes:
+          - key: kind
+            type: string
+            value:
+              coalesce:
+                - tag_value: water
+                - tag_value: natural
+                - tag_value: landuse
+
+  - id: landcover
+    features:
+      - source: osm
+        geometry: polygon
+        include_when:
+          natural: [wood, scrub, grassland, heath, beach, sand]
+          leisure: [park, garden, pitch, playground]
+          landuse: [forest, grass, meadow, orchard, cemetery, recreation_ground]
+        min_zoom: 9
+        attributes:
+          - key: kind
+            type: string
+            value:
+              coalesce:
+                - tag_value: leisure
+                - tag_value: landuse
+                - tag_value: natural
+
+  - id: building
+    features:
+      - source: osm
+        geometry: polygon
+        include_when:
+          building: __any__
+        min_zoom: 13
+        attributes:
+          - key: levels
+            type: integer
+            tag_value: building:levels
+          - key: name
+            type: string
+            tag_value: name
+
+  - id: transportation
+    features:
+      - source: osm
+        geometry: line
+        include_when:
+          highway: [motorway, trunk, primary, secondary, tertiary, residential, unclassified, service, living_street, pedestrian, footway, path, steps, track, cycleway]
+        min_zoom: 10
+        attributes:
+          - key: class
+            type: string
+            tag_value: highway
+          - key: name
+            type: string
+            tag_value: name
+          - key: ref
+            type: string
+            tag_value: ref
+
+  - id: transportation_name
+    features:
+      - source: osm
+        geometry: line
+        include_when:
+          highway: [motorway, trunk, primary, secondary, tertiary, residential, unclassified, living_street, pedestrian]
+        exclude_when:
+          name: ""
+        min_zoom: 14
+        attributes:
+          - key: name
+            type: string
+            tag_value: name
+
+  - id: place
+    features:
+      - source: osm
+        geometry: point
+        include_when:
+          place: [city, town, village, suburb, neighbourhood, quarter]
+        min_zoom: 10
+        attributes:
+          - key: name
+            type: string
+            tag_value: name
+          - key: kind
+            type: string
+            tag_value: place
+
+  - id: poi
+    features:
+      - source: osm
+        geometry: point
+        include_when:
+          amenity: __any__
+          shop: __any__
+          tourism: __any__
+        exclude_when:
+          name: ""
+        min_zoom: 14
+        attributes:
+          - key: name
+            type: string
+            tag_value: name
+          - key: kind
+            type: string
+            value:
+              coalesce:
+                - tag_value: amenity
+                - tag_value: shop
+                - tag_value: tourism

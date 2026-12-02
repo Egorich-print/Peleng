@@ -13,3 +13,6 @@
 .DS_Store
 *.iml
 .idea/
+/data/sources/
+/data/tile_weights.tsv.gz
+/data/*.tsv.gz
