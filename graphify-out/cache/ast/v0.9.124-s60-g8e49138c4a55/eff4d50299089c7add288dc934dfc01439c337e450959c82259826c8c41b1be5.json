@@ -1,0 +1,1 @@
+{"nodes": [{"id": "pkg_peleng_trust", "label": "peleng-trust", "file_type": "code", "type": "package", "ecosystem": "cargo", "source_file": "spike/trust-engine/Cargo.toml", "source_location": "L1", "version": "0.1.0"}], "edges": []}

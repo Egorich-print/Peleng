@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+/target/
+/android/.gradle/
+/android/build/
+/android/app/build/
+/android/local.properties
+/android/app/src/main/jniLibs/
+/dist/
+/data/osm/
+/data/raw/
+/data/tools/
+/data/pkg/
+.DS_Store
+*.iml
+.idea/

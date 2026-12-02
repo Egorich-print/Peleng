@@ -1,0 +1,164 @@
+{
+  "spike/trust-engine/Cargo.toml": {
+    "mtime": 1796226362.3560555,
+    "seen": 1796227127.152549,
+    "ast_hash": "6f3763c2155988333d17f7f6c4604bf0",
+    "semantic_hash": "6f3763c2155988333d17f7f6c4604bf0"
+  },
+  "spike/trust-engine/src/lib.rs": {
+    "mtime": 1796226362.6382434,
+    "seen": 1796227127.152551,
+    "ast_hash": "8224d36a66613c3af1f4f4a31caca2b8",
+    "semantic_hash": "8224d36a66613c3af1f4f4a31caca2b8"
+  },
+  "AGENTS.md": {
+    "mtime": 1796226372.8763611,
+    "seen": 1796227127.1525528,
+    "ast_hash": "a3f3000fd20f6791f84d1123e039fba3",
+    "semantic_hash": "a3f3000fd20f6791f84d1123e039fba3"
+  },
+  "README.md": {
+    "mtime": 1796226372.8649662,
+    "seen": 1796227127.1525528,
+    "ast_hash": "09175a71e703b411990512468ab33bb5",
+    "semantic_hash": "09175a71e703b411990512468ab33bb5"
+  },
+  "STATUS.md": {
+    "mtime": 1796226372.8973517,
+    "seen": 1796227127.152554,
+    "ast_hash": "7eeeb9fb70c59bd4f33e930d2662bd23",
+    "semantic_hash": "7eeeb9fb70c59bd4f33e930d2662bd23"
+  },
+  "docs/INDEX.md": {
+    "mtime": 1796226372.8871415,
+    "seen": 1796227127.152555,
+    "ast_hash": "cbee1eef073c2de18e277d35ac89397f",
+    "semantic_hash": "cbee1eef073c2de18e277d35ac89397f"
+  },
+  "docs/adr/0000-template.md": {
+    "mtime": 1796224691.825504,
+    "seen": 1796225104.618347,
+    "ast_hash": "18e402cf68ba2cca14db48bf2deeba34",
+    "semantic_hash": "18e402cf68ba2cca14db48bf2deeba34"
+  },
+  "docs/adr/ADR-001-scope.md": {
+    "mtime": 1796224691.8313086,
+    "seen": 1796225104.6183481,
+    "ast_hash": "e1ba2f6dc6ca37e2b3781d5a36d25571",
+    "semantic_hash": "e1ba2f6dc6ca37e2b3781d5a36d25571"
+  },
+  "docs/adr/ADR-002-ui-shell.md": {
+    "mtime": 1796224750.703559,
+    "seen": 1796225104.618349,
+    "ast_hash": "ee662558cb2d9df1df02ce20e27fd0c6",
+    "semantic_hash": "ee662558cb2d9df1df02ce20e27fd0c6"
+  },
+  "docs/adr/ADR-003-position-trust.md": {
+    "mtime": 1796225147.0332012,
+    "seen": 1796227127.152558,
+    "ast_hash": "69e0a57a8fb818cfcb32ccccfd1422d3",
+    "semantic_hash": "69e0a57a8fb818cfcb32ccccfd1422d3"
+  },
+  "docs/adr/ADR-004-map-renderer.md": {
+    "mtime": 1796224710.7425992,
+    "seen": 1796225104.6183512,
+    "ast_hash": "733f139365662cec6ba4b8f648dd3790",
+    "semantic_hash": "733f139365662cec6ba4b8f648dd3790"
+  },
+  "docs/adr/ADR-005-transit-engine.md": {
+    "mtime": 1796224710.7486508,
+    "seen": 1796225104.6183522,
+    "ast_hash": "9426a26e239c3872ba69e872de26868e",
+    "semantic_hash": "9426a26e239c3872ba69e872de26868e"
+  },
+  "docs/adr/ADR-006-privacy.md": {
+    "mtime": 1796224710.7548113,
+    "seen": 1796225104.618353,
+    "ast_hash": "5f134c09e2df1ef06894cc3bba760b72",
+    "semantic_hash": "5f134c09e2df1ef06894cc3bba760b72"
+  },
+  "docs/design/VISUAL-STYLE.md": {
+    "mtime": 1796224750.6902254,
+    "seen": 1796225104.6183538,
+    "ast_hash": "adcfeb9783f4e948ee9efdbc2f8d7440",
+    "semantic_hash": "adcfeb9783f4e948ee9efdbc2f8d7440"
+  },
+  "docs/history/2026-12-02-inception.md": {
+    "mtime": 1796225146.8921657,
+    "seen": 1796227127.152562,
+    "ast_hash": "16a1e1c67355f62913c0eb65c49b542a",
+    "semantic_hash": "16a1e1c67355f62913c0eb65c49b542a"
+  },
+  "docs/research/00-synthesis.md": {
+    "mtime": 1796225146.9719381,
+    "seen": 1796227127.152562,
+    "ast_hash": "86fe4e262aa73ef5d99d64d8229a8f36",
+    "semantic_hash": "86fe4e262aa73ef5d99d64d8229a8f36"
+  },
+  "docs/research/01-positioning.md": {
+    "mtime": 1796224938.6145616,
+    "seen": 1796225104.618357,
+    "ast_hash": "bf915a9e5180c40a913c818bb11e3596",
+    "semantic_hash": "bf915a9e5180c40a913c818bb11e3596"
+  },
+  "docs/research/02-spoofing-defense.md": {
+    "mtime": 1796225147.016793,
+    "seen": 1796227127.1525629,
+    "ast_hash": "d5fd6e2264b49484deb23d47df091d84",
+    "semantic_hash": "d5fd6e2264b49484deb23d47df091d84"
+  },
+  "docs/research/03-maps-25d.md": {
+    "mtime": 1796224966.524855,
+    "seen": 1796225104.618359,
+    "ast_hash": "399679e8258fea76249d7a1c88350383",
+    "semantic_hash": "399679e8258fea76249d7a1c88350383"
+  },
+  "docs/research/04-transit-routing.md": {
+    "mtime": 1796224966.5333333,
+    "seen": 1796225104.61836,
+    "ast_hash": "7e3c605ac31e444ad4ebffc58f611c95",
+    "semantic_hash": "7e3c605ac31e444ad4ebffc58f611c95"
+  },
+  "docs/research/05-power-background.md": {
+    "mtime": 1796224988.528972,
+    "seen": 1796225104.618361,
+    "ast_hash": "590b9e8d69a1c5e6dc03b1e5af57a039",
+    "semantic_hash": "590b9e8d69a1c5e6dc03b1e5af57a039"
+  },
+  "docs/research/06-privacy-threat-model.md": {
+    "mtime": 1796224730.490587,
+    "seen": 1796225104.618361,
+    "ast_hash": "9409716f06af0b759f72dafece54ea90",
+    "semantic_hash": "9409716f06af0b759f72dafece54ea90"
+  },
+  "docs/research/07-stack-decision.md": {
+    "mtime": 1796224988.537158,
+    "seen": 1796225104.618363,
+    "ast_hash": "b911abf61e63dd4e8391480a5ba9f4b3",
+    "semantic_hash": "b911abf61e63dd4e8391480a5ba9f4b3"
+  },
+  "docs/research/08-open-questions.md": {
+    "mtime": 1796224730.5098596,
+    "seen": 1796225104.6183639,
+    "ast_hash": "d4a64b632d2cbd6cb5d95764a6aadb24",
+    "semantic_hash": "d4a64b632d2cbd6cb5d95764a6aadb24"
+  },
+  "THIRD-PARTY-NOTICES.md": {
+    "mtime": 1796226362.0072584,
+    "seen": 1796227127.152555,
+    "ast_hash": "dcc11695b1bf7c9d47ecd403254d27a6",
+    "semantic_hash": "dcc11695b1bf7c9d47ecd403254d27a6"
+  },
+  "docs/adr/ADR-007-license.md": {
+    "mtime": 1796226384.503498,
+    "seen": 1796227127.152561,
+    "ast_hash": "f47960080b67f9d4c5915ca21c4d5454",
+    "semantic_hash": "f47960080b67f9d4c5915ca21c4d5454"
+  },
+  "docs/research/09-prior-art.md": {
+    "mtime": 1796226348.174132,
+    "seen": 1796227127.1525671,
+    "ast_hash": "7ae502c3e1486103f35602eb9e379982",
+    "semantic_hash": "7ae502c3e1486103f35602eb9e379982"
+  }
+}

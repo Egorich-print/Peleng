@@ -1,0 +1,7 @@
+Noto Sans glyph PBFs in this directory are derived from the Noto Sans font
+family by Google, licensed under the SIL Open Font License 1.1.
+Source: https://github.com/openmaptiles/fonts (release v2.0), which packages
+the fonts for MapLibre glyph rendering.
+
+The SIL Open Font License 1.1 is available at:
+https://openfontlicense.org/open-font-license-official-text/
