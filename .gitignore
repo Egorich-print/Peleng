@@ -16,3 +16,4 @@
 /data/sources/
 /data/tile_weights.tsv.gz
 /data/*.tsv.gz
+/data/pkg-*/

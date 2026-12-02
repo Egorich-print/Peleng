@@ -40,7 +40,7 @@ class SearchDb(private val file: File) {
             if (cleaned.isBlank()) null else "$cleaned*"
         }.joinToString(" AND ")
         if (match.isBlank()) return emptyList()
-        val sql = "SELECT name, kind, lat, lon FROM places WHERE places MATCH ? ORDER BY prio, length(name) LIMIT ?"
+        val sql = "SELECT name, kind, lat, lon FROM places WHERE places MATCH ? ORDER BY length(name), prio LIMIT ?"
         val out = ArrayList<Place>()
         try {
             open()?.rawQuery(sql, arrayOf(match, (limit * 6).toString()))?.use { c ->

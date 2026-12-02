@@ -373,6 +373,8 @@ fn prio(kind: &str) -> i64 {
         "footway" | "path" | "pedestrian" | "steps" | "living_street" | "residential"
         | "unclassified" | "service" | "tertiary" | "secondary" | "primary" | "track"
         | "cycleway" | "crossing" | "corridor" => 0,
+        "city" | "town" | "village" | "suburb" | "neighbourhood" | "quarter"
+        | "locality" => 0,
         "address" => 1,
         "place" => 2,
         _ => 3,

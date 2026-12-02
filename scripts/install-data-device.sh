@@ -6,7 +6,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APK="${APK:-$ROOT/dist/peleng-0.1.1-arm64-v8a.apk}"
+APK="${APK:-$ROOT/dist/peleng-0.2.0-arm64-v8a.apk}"
 PKG="${PKG:-dev.peleng.app}"
 SRC="${SRC:-$ROOT/data/pkg}"
 DEST="/sdcard/Android/data/$PKG/files/pkg"

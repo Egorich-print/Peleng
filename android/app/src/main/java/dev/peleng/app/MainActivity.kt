@@ -87,6 +87,7 @@ class MainActivity : ComponentActivity() {
     private var message by mutableStateOf<String?>(null)
     private var selected by mutableStateOf<Place?>(null)
     private var routeOrigin: Pair<Double, Double>? = null
+    private var graphHandle: Long = 0L
     private var hasLocation by mutableStateOf(false)
     private var initialQuery by mutableStateOf("")
 
@@ -213,6 +214,10 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (graphHandle != 0L) {
+            RouteBridge.closeGraph(graphHandle)
+            graphHandle = 0L
+        }
         mapView.onDestroy()
         super.onDestroy()
     }
@@ -244,29 +249,37 @@ class MainActivity : ComponentActivity() {
         m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(place.lat, place.lon), 16.5), 400)
     }
 
+    private fun graph(): Long {
+        if (graphHandle == 0L) {
+            val file = PackageStore.walkGraph(this) ?: return 0L
+            graphHandle = RouteBridge.openGraph(file.path)
+        }
+        return graphHandle
+    }
+
     private fun buildRoute(place: Place) {
         if (busy) return
-        val graph = PackageStore.walkGraph(this)
-        if (graph == null) {
-            message = "ПАКЕТ ДАННЫХ НЕ НАЙДЕН"
-            return
-        }
         busy = true
         message = null
         val snap = NavState.flow.value
         val startLat = snap.lat ?: routeOrigin?.first ?: 55.7539
         val startLon = snap.lon ?: routeOrigin?.second ?: 37.6208
         lifecycleScope.launch {
+            var missing = false
             val array = withContext(Dispatchers.Default) {
-                val h = RouteBridge.openGraph(graph.path)
-                try {
-                    if (h == 0L) null
-                    else RouteBridge.route(h, startLat, startLon, place.lat, place.lon)
-                } finally {
-                    if (h != 0L) RouteBridge.closeGraph(h)
+                val h = graph()
+                if (h == 0L) {
+                    missing = true
+                    null
+                } else {
+                    RouteBridge.route(h, startLat, startLon, place.lat, place.lon)
                 }
             }
             busy = false
+            if (missing) {
+                message = "ПАКЕТ ДАННЫХ НЕ НАЙДЕН"
+                return@launch
+            }
             if (array == null || array.isEmpty()) {
                 message = "ПЕШЕХОДНЫЙ МАРШРУТ НЕ НАЙДЕН"
                 return@launch

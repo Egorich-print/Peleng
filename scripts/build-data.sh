@@ -9,8 +9,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PBF="${PBF:-$ROOT/data/osm/cfo.osm.pbf}"
 OUT="${OUT:-$ROOT/data/pkg}"
-BBOX="${BBOX:-55.50,37.25,55.95,38.05}"       # min_lat,min_lon,max_lat,max_lon
-TILE_BBOX="${TILE_BBOX:-37.25,55.50,38.05,55.95}"  # w,s,e,n
+BBOX="${BBOX:-55.40,36.80,56.10,38.20}"       # min_lat,min_lon,max_lat,max_lon
+TILE_BBOX="${TILE_BBOX:-36.80,55.40,38.20,56.10}"  # w,s,e,n
 MAXZOOM="${MAXZOOM:-14}"
 
 mkdir -p "$OUT"
@@ -42,7 +42,7 @@ manifest = {
     "package": "moscow",
     "version": 1,
     "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    "bbox": [55.50, 37.25, 55.95, 38.05],
+    "bbox": [55.40, 36.80, 56.10, 38.20],
     "data": "OpenStreetMap, ODbL 1.0",
     "files": files,
 }
