@@ -3,7 +3,9 @@ package dev.peleng.app
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.widget.Toast
 import android.view.Gravity
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -51,6 +53,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import dev.peleng.app.core.RouteBridge
+import dev.peleng.app.data.PackageInstaller
 import dev.peleng.app.data.PackageStore
 import dev.peleng.app.data.Place
 import dev.peleng.app.data.SearchDb
@@ -58,6 +61,7 @@ import dev.peleng.app.map.PelengMap
 import dev.peleng.app.nav.Geo
 import dev.peleng.app.nav.NavSnapshot
 import dev.peleng.app.nav.NavState
+import java.io.File
 import dev.peleng.app.nav.NavigationService
 import dev.peleng.app.ui.Mono
 import dev.peleng.app.ui.MonoSmall
@@ -89,6 +93,11 @@ class MainActivity : ComponentActivity() {
     private var routeOrigin: Pair<Double, Double>? = null
     private var graphHandle: Long = 0L
     private var hasLocation by mutableStateOf(false)
+    private var packageLabel by mutableStateOf<String?>(null)
+    private var installing by mutableStateOf(false)
+    private var installProgress by mutableStateOf(0f)
+    private var installStage by mutableStateOf("")
+    private var installError by mutableStateOf<String?>(null)
     private var initialQuery by mutableStateOf("")
 
     private val fineLocationGranted: Boolean
@@ -100,6 +109,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         hasLocation = fineLocationGranted
+        packageLabel = PackageStore.packageName(this)
+        val testZip = intent?.getStringExtra("importZip")
+        if (testZip != null) intent?.removeExtra("importZip")
         initialQuery = intent?.getStringExtra("query").orEmpty()
         MapLibre.getInstance(this)
         mapView = MapView(this)
@@ -142,6 +154,9 @@ class MainActivity : ComponentActivity() {
             ) { result ->
                 hasLocation = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
             }
+            val zipPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri -> if (uri != null) importZip(uri) }
             LaunchedEffect(Unit) {
                 if (!hasLocation) launcher.launch(requiredPermissions())
             }
@@ -159,6 +174,21 @@ class MainActivity : ComponentActivity() {
                 styleReady = styleReady,
                 mapView = mapView,
                 initialQuery = initialQuery,
+                packageLabel = packageLabel,
+                installing = installing,
+                installProgress = installProgress,
+                installStage = installStage,
+                installError = installError,
+                onImport = {
+                    zipPicker.launch(
+                        arrayOf(
+                            "application/zip",
+                            "application/x-zip-compressed",
+                            "application/octet-stream",
+                            "*/*",
+                        )
+                    )
+                },
                 search = { q -> searchDb?.search(q) ?: emptyList() },
                 onRequestPermissions = { launcher.launch(requiredPermissions()) },
                 onSelect = { place -> select(place) },
@@ -183,6 +213,13 @@ class MainActivity : ComponentActivity() {
                     }
                 },
             )
+        }
+
+        if (testZip != null) {
+            window.decorView.postDelayed({
+                val f = File(getExternalFilesDir(null), testZip)
+                if (f.isFile) importZipFromFile(f) else message = "TEST ZIP NOT FOUND"
+            }, 800)
         }
     }
 
@@ -230,6 +267,64 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         mapView.onSaveInstanceState(outState)
+    }
+
+    private fun importZip(uri: Uri) {
+        if (installing) return
+        installing = true
+        installProgress = 0f
+        installStage = "ПОДГОТОВКА"
+        installError = null
+        NavigationService.stop(this)
+        if (graphHandle != 0L) {
+            RouteBridge.closeGraph(graphHandle)
+            graphHandle = 0L
+        }
+        lifecycleScope.launch {
+            val result = PackageInstaller.install(this@MainActivity, uri) { p, stage ->
+                runOnUiThread {
+                    installProgress = p
+                    installStage = stage
+                }
+            }
+            installing = false
+            result.onSuccess { info ->
+                packageLabel = info.name
+                Toast.makeText(this@MainActivity, "Пакет установлен: " + info.name, Toast.LENGTH_LONG).show()
+                recreate()
+            }.onFailure { e ->
+                installError = e.message ?: "неизвестная ошибка"
+            }
+        }
+    }
+
+    private fun importZipFromFile(file: File) {
+        if (installing) return
+        installing = true
+        installProgress = 0f
+        installStage = "ПОДГОТОВКА"
+        installError = null
+        NavigationService.stop(this)
+        if (graphHandle != 0L) {
+            RouteBridge.closeGraph(graphHandle)
+            graphHandle = 0L
+        }
+        lifecycleScope.launch {
+            val result = PackageInstaller.installFromFile(this@MainActivity, file) { p, stage ->
+                runOnUiThread {
+                    installProgress = p
+                    installStage = stage
+                }
+            }
+            installing = false
+            result.onSuccess { info ->
+                packageLabel = info.name
+                Toast.makeText(this@MainActivity, "Пакет установлен: " + info.name, Toast.LENGTH_LONG).show()
+                recreate()
+            }.onFailure { e ->
+                installError = e.message ?: "неизвестная ошибка"
+            }
+        }
     }
 
     private fun select(place: Place) {
@@ -316,6 +411,12 @@ private fun PelengScreen(
     styleReady: Boolean,
     mapView: MapView,
     initialQuery: String,
+    packageLabel: String?,
+    installing: Boolean,
+    installProgress: Float,
+    installStage: String,
+    installError: String?,
+    onImport: () -> Unit,
     search: (String) -> List<Place>,
     onRequestPermissions: () -> Unit,
     onSelect: (Place) -> Unit,
@@ -465,9 +566,20 @@ private fun PelengScreen(
 
             if (!packageReady) {
                 Spacer(Modifier.height(8.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    BasicText(
+                        "ПАКЕТ ДАННЫХ НЕ НАЙДЕН",
+                        style = MonoSmall.copy(color = Tokens.warn),
+                        modifier = Modifier.weight(1f)
+                    )
+                    PButton("УСТАНОВИТЬ ZIP", Tokens.path, Tokens.void, onClick = onImport)
+                }
+                BasicText("ВЫБЕРИТЕ ZIP С КАРТОЙ, ПОИСКОМ И ГРАФОМ", style = MonoSmall.copy(color = Tokens.warn))
+            }
+            if (installError != null) {
                 BasicText(
-                    "ПАКЕТ ДАННЫХ НЕ НАЙДЕН · data/pkg/moscow.pmtiles, places.db, walk.bin",
-                    style = MonoSmall.copy(color = Tokens.warn)
+                    "ОШИБКА УСТАНОВКИ: " + installError,
+                    style = MonoSmall.copy(color = Tokens.alarm)
                 )
             }
             if (!hasLocation) {
@@ -556,7 +668,43 @@ private fun PelengScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                BasicText("© OPENSTREETMAP · ODbL 1.0", style = MonoSmall.copy(fontSize = 9.sp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    BasicText("© OPENSTREETMAP · ODbL 1.0", style = MonoSmall.copy(fontSize = 9.sp))
+                    Spacer(Modifier.weight(1f))
+                    BasicText(
+                        "ПАКЕТ: " + (packageLabel ?: "—") + " · ЗАМЕНИТЬ",
+                        style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.idle),
+                        modifier = Modifier.clickable { onImport() }
+                    )
+                }
+            }
+        }
+        if (installing) {
+            Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.88f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    Modifier
+                        .fillMaxWidth(0.82f)
+                        .background(Tokens.raise)
+                        .padding(20.dp)
+                ) {
+                    BasicText("УСТАНОВКА ПАКЕТА", style = TextStyle(color = Tokens.paper, fontSize = 16.sp))
+                    Spacer(Modifier.height(8.dp))
+                    BasicText(installStage, style = MonoSmall)
+                    Spacer(Modifier.height(12.dp))
+                    Box(Modifier.fillMaxWidth().height(4.dp).background(Tokens.lineDim)) {
+                        Box(
+                            Modifier
+                                .fillMaxWidth(installProgress.coerceIn(0f, 1f))
+                                .height(4.dp)
+                                .background(Tokens.signal)
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    BasicText("" + (installProgress * 100).toInt() + "%", style = Mono)
+                }
             }
         }
     }

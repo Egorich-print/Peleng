@@ -26,6 +26,16 @@ object PackageStore {
         return if (f.isFile) f else null
     }
 
+    fun packageName(ctx: Context): String? {
+        val f = File(dir(ctx), "manifest.json")
+        if (!f.isFile) return null
+        return try {
+            org.json.JSONObject(f.readText()).optString("package").takeIf { it.isNotBlank() }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun isInstalled(ctx: Context): Boolean {
         val result = pmtiles(ctx) != null && placesDb(ctx) != null && walkGraph(ctx) != null
         return result
