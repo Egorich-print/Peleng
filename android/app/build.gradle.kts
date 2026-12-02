@@ -1,9 +1,18 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 // SPDX-License-Identifier: AGPL-3.0-only
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+val keystorePropsFile = File(System.getProperty("user.home"), ".config/peleng/keystore.properties")
+val keystoreProps = Properties().apply {
+    if (keystorePropsFile.isFile) FileInputStream(keystorePropsFile).use { load(it) }
+}
+val hasReleaseKey = keystorePropsFile.isFile
 
 android {
     namespace = "dev.peleng.app"
@@ -20,9 +29,25 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("release") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
     }

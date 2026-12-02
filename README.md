@@ -29,11 +29,15 @@
 
 ## Статус
 
-Исследование возможностей и спайки, не приложение. Точка входа —
-[`AGENTS.md`](AGENTS.md), карта документов — [`docs/INDEX.md`](docs/INDEX.md),
-синтез — [`docs/research/00-synthesis.md`](docs/research/00-synthesis.md).
+Первая версия собрана: `dist/peleng-debug.apk` (16,3 МБ) — оффлайн-карта
+Москвы 2.5D, поиск, пешеходный маршрут, гейт доверия и уведомление-компас.
+Пакет данных ставится отдельным шагом: `./scripts/install-data.sh`.
 
-## Спайк, который уже работает
+Проверено на эмуляторе Android 14; физическое устройство, PDR, Wi-Fi/BLE и
+транспорт — ещё нет. Подробности — [`STATUS.md`](STATUS.md) и
+[`docs/history/2026-12-02-mvp.md`](docs/history/2026-12-02-mvp.md).
+
+## Ядро, которое уже работает
 
 ```bash
 cd spike/trust-engine && cargo test

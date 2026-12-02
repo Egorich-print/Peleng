@@ -12,6 +12,7 @@ object PackageStore {
     fun dir(ctx: Context): File {
         val external = ctx.getExternalFilesDir(null)
         val ext = File(external, "pkg")
+        if (!ext.isDirectory) ext.mkdirs()
         if (ext.isDirectory) return ext
         return File(ctx.filesDir, "pkg")
     }
@@ -25,6 +26,8 @@ object PackageStore {
         return if (f.isFile) f else null
     }
 
-    fun isInstalled(ctx: Context): Boolean =
-        pmtiles(ctx) != null && placesDb(ctx) != null && walkGraph(ctx) != null
+    fun isInstalled(ctx: Context): Boolean {
+        val result = pmtiles(ctx) != null && placesDb(ctx) != null && walkGraph(ctx) != null
+        return result
+    }
 }

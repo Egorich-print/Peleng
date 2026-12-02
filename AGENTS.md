@@ -44,34 +44,41 @@ AGENTS.md                  этот контракт
 README.md                  что это и зачем
 STATUS.md                  текущее состояние, новое сверху
 docs/INDEX.md              карта документов
-docs/research/             исследование: 00-синтез … 08-открытые вопросы
+docs/research/             исследование: 00-синтез … 09-prior art
 docs/design/VISUAL-STYLE.md визуальный язык (из BTP, токены v2)
 docs/adr/                  решения
-docs/history/              журналы сессий
-spike/trust-engine/        работающий гейт правдоподобия позиции (10 тестов)
+docs/history/              журналы сессий
+android/                   Kotlin/Compose оболочка, MapLibre, FGS
+core/                      Rust-ядро: JNI-мост, граф, A*
+data/pkg/                  пакет Москвы: PMTiles, FTS4, граф (вне git)
+scripts/                   build.sh, build-data.sh, install-data.sh
+dist/                      собранный APK (вне git)
+spike/trust-engine/        гейт правдоподобия позиции (10 тестов)
 ```
-
-Кода приложения здесь пока нет — и это осознанно: сначала измерение,
-потом каркас.
 
 ## 4. Гейт
 
 ```bash
-cd spike/trust-engine && cargo test
+cargo test                          # peleng-core: 2/2
+cd spike/trust-engine && cargo test # гейт: 10/10
+./scripts/build.sh                  # APK в dist/
 ```
 
-Ожидаемо: 10 passed. Гейт проверяет только ядро доверия; Android-сборки пока нет.
+Ожидаемо: 12 passed суммарно. Android-гейт — установка APK и ручная
+проверка на устройстве; instrumented-теста пока нет.
 
 ## 5. Текущее состояние
 
-- Исследование по 7 направлениям написано (`docs/research/01…07`).
-- Синтез и вердикт — `docs/research/00-synthesis.md`.
-- Гейт позиции реализован и протестирован: `spike/trust-engine` (Rust 1.100, edition 2024).
-- Android-спайк не начат: нет ни MapLibre-экрана, ни GPUI-сборки.
+- Первая версия собрана: APK `dist/peleng-debug.apk` — оффлайн-карта Москвы
+  2.5D, поиск, пешеходный маршрут, гейт доверия, уведомление-компас.
+- Проверено на эмуляторе Android 14 (API 34): холодный старт 691 мс,
+  авиарежим, прыжок 28 км → HOLD.
+- GPUI-гейт не пройден: ADR-002 — Compose остаётся базой.
+- Не проверено: физическое устройство, fps, энергия, реальный GNSS,
+  PDR, Wi-Fi/BLE, GTFS.
 
-Ближайшие шаги — M0 в `docs/research/00-synthesis.md` §«План»:
-S1 MapLibre+PMTiles, S2 GPUI-Android, S3 запись реального трека, S4 энергопрофиль,
-S5 пакеты данных.
+Ближайший шаг — физическое устройство и полевой трек; затем DEM/крыши,
+PDR и транспорт.
 
 ## 6. Порядок чтения
 
