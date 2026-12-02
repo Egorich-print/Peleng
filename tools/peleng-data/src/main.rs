@@ -244,7 +244,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "INSERT INTO places(text, name, kind, prio, lat, lon) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             )?;
             for p in &place_nodes {
-                let text = normalize(&p.name);
+                let mut text = if p.kind == "metro" {
+                    normalize(&format!("метро {}", p.name))
+                } else {
+                    normalize(&p.name)
+                };
+                if p.kind == "address" {
+                    text.push(' ');
+                    text.push_str(&normalize(&p.name.replace(' ', "")));
+                }
                 ins.execute(params![text, p.name, p.kind, prio(&p.kind), p.lat, p.lon])?;
             }
             for w in &place_ways {
@@ -266,7 +274,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if !args.bounds.contains(lat, lon) {
                     continue;
                 }
-                let text = normalize(&w.name);
+                let mut text = normalize(&w.name);
+                if w.kind == "address" {
+                    text.push(' ');
+                    text.push_str(&normalize(&w.name.replace(' ', "")));
+                }
                 ins.execute(params![text, w.name, w.kind, prio(&w.kind), lat, lon])?;
             }
         }
@@ -299,6 +311,7 @@ where
     let mut kind: Option<&str> = None;
     let mut addr_street: Option<&str> = None;
     let mut addr_house: Option<&str> = None;
+    let mut station: Option<&str> = None;
     for (k, v) in tags {
         match k {
             "name" => name = Some(v),
@@ -309,7 +322,19 @@ where
             "place" => kind = kind.or(Some(v)),
             "addr:street" => addr_street = Some(v),
             "addr:housenumber" => addr_house = Some(v),
+            "station" => station = Some(v),
             _ => {}
+        }
+    }
+    if let Some(st) = station {
+        if (st == "subway" || st == "light_rail") && name.is_some() {
+            out.push(PlaceNode {
+                name: name.unwrap().to_string(),
+                kind: "metro".into(),
+                lat,
+                lon,
+            });
+            return;
         }
     }
     if let Some(street) = addr_street {

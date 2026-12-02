@@ -2,6 +2,7 @@
 package dev.peleng.app.data
 
 import android.database.sqlite.SQLiteDatabase
+import dev.peleng.app.nav.Geo
 import java.io.File
 
 data class Place(
@@ -11,7 +12,7 @@ data class Place(
     val lon: Double,
 )
 
-/** Read-only FTS5 search over the offline package. Never touches the network. */
+/** Read-only FTS4 search over the offline package. Never touches the network. */
 class SearchDb(private val file: File) {
     private var db: SQLiteDatabase? = null
 
@@ -27,38 +28,79 @@ class SearchDb(private val file: File) {
         return opened
     }
 
-    fun search(input: String, limit: Int = 8): List<Place> {
-        val tokens = input
+    fun search(
+        input: String,
+        nearLat: Double? = null,
+        nearLon: Double? = null,
+        limit: Int = 8,
+    ): List<Place> {
+        val cleaned = input
             .lowercase()
             .replace('ё', 'е')
             .split(Regex("\\s+"))
-            .filter { it.isNotBlank() }
-        if (tokens.isEmpty()) return emptyList()
-        // FTS4 grammar on Android 14: a prefix is "term*" without quotes.
-        val match = tokens.mapNotNull { token ->
-            val cleaned = token.filter { it.isLetterOrDigit() }
-            if (cleaned.isBlank()) null else "$cleaned*"
-        }.joinToString(" AND ")
-        if (match.isBlank()) return emptyList()
-        val sql = "SELECT name, kind, lat, lon FROM places WHERE places MATCH ? ORDER BY length(name), prio LIMIT ?"
-        val out = ArrayList<Place>()
-        try {
-            open()?.rawQuery(sql, arrayOf(match, (limit * 6).toString()))?.use { c ->
-                while (c.moveToNext()) {
-                    out.add(
-                        Place(
-                            name = c.getString(0) ?: continue,
-                            kind = c.getString(1) ?: "",
-                            lat = c.getDouble(2),
-                            lon = c.getDouble(3),
-                        )
-                    )
-                }
+            .mapNotNull { token ->
+                token.filter { it.isLetterOrDigit() }.takeIf { it.isNotBlank() }
             }
-        } catch (_: Exception) {
-            return emptyList()
+        if (cleaned.isEmpty()) return emptyList()
+
+        fun containsAll(text: String, parts: List<String>): Boolean {
+            val words = text.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
+            return parts.all { t -> words.any { w -> w.startsWith(t) } }
         }
-        return out.distinctBy { it.name }.take(limit)
+
+        // Android 16's FTS4 returns nothing for "a AND b" queries, even
+        // without prefixes. Query the longest token as a single FTS prefix
+        // and filter the remaining tokens in Kotlin.
+        fun runSearch(parts: List<String>): List<Place> {
+            if (parts.isEmpty()) return emptyList()
+            val ftsToken = parts.maxByOrNull { it.length } ?: return emptyList()
+            val sql = "SELECT name, kind, lat, lon, text FROM places WHERE places MATCH ? LIMIT 500"
+            val rows = ArrayList<Pair<Place, String>>()
+            try {
+                open()?.rawQuery(sql, arrayOf(ftsToken + "*"))?.use { c ->
+                    while (c.moveToNext()) {
+                        val name = c.getString(0) ?: continue
+                        rows.add(
+                            Place(
+                                name = name,
+                                kind = c.getString(1) ?: "",
+                                lat = c.getDouble(2),
+                                lon = c.getDouble(3),
+                            ) to (c.getString(4) ?: "")
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+                return emptyList()
+            }
+            return rows.filter { containsAll(it.second, parts) }.map { it.first }
+        }
+
+        // If the full query finds nothing, retry without the trailing tokens:
+        // "Перервинский бульвар 14к2" falls back to the street when OSM has
+        // no such house number.
+        var out = runSearch(cleaned)
+        var n = cleaned.size - 1
+        while (out.isEmpty() && n >= 1) {
+            out = runSearch(cleaned.take(n))
+            n -= 1
+        }
+
+        if (nearLat == null || nearLon == null) {
+            return out.distinctBy { it.name }.take(limit)
+        }
+        val best = HashMap<String, Pair<Place, Double>>()
+        for (p in out) {
+            val d = Geo.distanceM(nearLat, nearLon, p.lat, p.lon)
+            val current = best[p.name]
+            if (current == null || d < current.second) {
+                best[p.name] = p to d
+            }
+        }
+        return best.values
+            .sortedBy { it.second }
+            .map { it.first }
+            .take(limit)
     }
 
     fun close() {

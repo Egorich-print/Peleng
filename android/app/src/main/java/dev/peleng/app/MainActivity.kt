@@ -248,7 +248,7 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 },
-                search = { q -> searchDb?.search(q) ?: emptyList() },
+                search = { q, lat, lon -> searchDb?.search(q, lat, lon) ?: emptyList() },
                 onRequestPermissions = { launcher.launch(requiredPermissions()) },
                 onSelect = { place -> select(place) },
                 onRoute = { place -> buildRoute(place) },
@@ -532,7 +532,7 @@ private fun PelengScreen(
     installStage: String,
     installError: String?,
     onImport: () -> Unit,
-    search: (String) -> List<Place>,
+    search: (String, Double?, Double?) -> List<Place>,
     onRequestPermissions: () -> Unit,
     onSelect: (Place) -> Unit,
     onRoute: (Place) -> Unit,
@@ -559,7 +559,9 @@ private fun PelengScreen(
         }
         searching = true
         delay(180)
-        results = withContext(Dispatchers.IO) { search(q) }
+        val nearLat = snap.lat ?: map?.cameraPosition?.target?.latitude
+        val nearLon = snap.lon ?: map?.cameraPosition?.target?.longitude
+        results = withContext(Dispatchers.IO) { search(q, nearLat, nearLon) }
         searching = false
     }
 
@@ -617,7 +619,11 @@ private fun PelengScreen(
                 val lat = snap.lat
                 val lon = snap.lon
                 if (lat != null && lon != null) {
-                    BasicText(String.format("%.5f, %.5f", lat, lon), style = MonoSmall)
+                    val acc = if (snap.accuracyM > 0f) String.format(" · ±%.0f М", snap.accuracyM) else ""
+                    BasicText(
+                        String.format("%.5f, %.5f", lat, lon) + acc,
+                        style = MonoSmall.copy(fontSize = 9.sp)
+                    )
                 }
             }
 
@@ -683,6 +689,14 @@ private fun PelengScreen(
                         }
                     }
                 }
+            }
+
+            if (snap.lat == null) {
+                BasicText(
+                    "ЖДУ GPS · WI-FI И СОТЫ НЕ ИСПОЛЬЗУЮТСЯ",
+                    style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.idle),
+                    modifier = Modifier.padding(top = 6.dp)
+                )
             }
 
             if (query.trim().length >= 2 && results.isEmpty() && !searching) {
