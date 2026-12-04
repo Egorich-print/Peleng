@@ -16,6 +16,9 @@ object LastFixStore {
     private const val KEY_LAT = "last_fix_lat"
     private const val KEY_LON = "last_fix_lon"
 
+    /** Older fixes are not used as a map hint at all. */
+    const val MAX_AGE_MIN = 180
+
     data class Fix(val lat: Double, val lon: Double, val ageMin: Int)
 
     fun save(ctx: Context, lat: Double, lon: Double) {
@@ -31,7 +34,7 @@ object LastFixStore {
         val t = p.getLong(KEY_T, 0L)
         if (t == 0L) return null
         val ageMin = ((System.currentTimeMillis() - t) / 60_000L).toInt()
-        if (ageMin < 0 || ageMin > 30 * 24 * 60) return null
+        if (ageMin < 0 || ageMin > MAX_AGE_MIN) return null
         val lat = java.lang.Double.longBitsToDouble(p.getLong(KEY_LAT, 0L))
         val lon = java.lang.Double.longBitsToDouble(p.getLong(KEY_LON, 0L))
         if (lat == 0.0 && lon == 0.0) return null

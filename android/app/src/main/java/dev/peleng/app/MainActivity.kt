@@ -186,6 +186,8 @@ class MainActivity : ComponentActivity() {
                 fallbackLat = null
                 fallbackLon = null
                 fallbackAgeMin = null
+                manualLat = null
+                manualLon = null
             }
             PelengLog.log(
                 "FIX",
@@ -206,6 +208,8 @@ class MainActivity : ComponentActivity() {
     private var fallbackLat by mutableStateOf<Double?>(null)
     private var fallbackLon by mutableStateOf<Double?>(null)
     private var fallbackAgeMin by mutableStateOf<Int?>(null)
+    private var manualLat by mutableStateOf<Double?>(null)
+    private var manualLon by mutableStateOf<Double?>(null)
 
     private val fineLocationGranted: Boolean
         get() = ContextCompat.checkSelfPermission(
@@ -242,6 +246,10 @@ class MainActivity : ComponentActivity() {
             m.uiSettings.setCompassGravity(Gravity.BOTTOM or Gravity.END)
             val d = resources.displayMetrics.density
             m.uiSettings.setCompassMargins(0, 0, (16 * d).toInt(), (140 * d).toInt())
+            m.addOnMapLongClickListener { latLng ->
+                setManualLocation(latLng.latitude, latLng.longitude)
+                true
+            }
             m.addOnCameraMoveStartedListener { reason ->
                 if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                     follow = false
@@ -299,6 +307,9 @@ class MainActivity : ComponentActivity() {
                 fallbackLat = fallbackLat,
                 fallbackLon = fallbackLon,
                 fallbackAgeMin = fallbackAgeMin,
+                manualLat = manualLat,
+                manualLon = manualLon,
+                onManualPlace = { lat, lon -> setManualLocation(lat, lon) },
                 follow = follow,
                 recenterTick = recenterTick,
                 map = mapState,
@@ -370,6 +381,17 @@ class MainActivity : ComponentActivity() {
                     }
                 },
             )
+        }
+
+        val here = intent?.getStringExtra("here")
+        if (here != null) {
+            intent?.removeExtra("here")
+            val parts = here.split(',')
+            val hLat = parts.getOrNull(0)?.trim()?.toDoubleOrNull()
+            val hLon = parts.getOrNull(1)?.trim()?.toDoubleOrNull()
+            if (hLat != null && hLon != null) {
+                window.decorView.postDelayed({ setManualLocation(hLat, hLon) }, 1000)
+            }
         }
 
         val routeTo = intent?.getStringExtra("routeTo")
@@ -560,6 +582,15 @@ class MainActivity : ComponentActivity() {
         m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(place.lat, place.lon), 16.5), 400)
     }
 
+    private fun setManualLocation(lat: Double, lon: Double) {
+        manualLat = lat
+        manualLon = lon
+        route = null
+        routes = emptyList()
+        message = "МОЁ МЕСТО УКАЗАНО ВРУЧНУЮ"
+        PelengLog.log("GPS", "manual place lat=" + lat + " lon=" + lon)
+    }
+
     private fun loadFallback() {
         if (NavState.flow.value.lat != null || fallbackLat != null) return
         val saved = LastFixStore.load(this)
@@ -577,7 +608,10 @@ class MainActivity : ComponentActivity() {
             val lm = getSystemService(LocationManager::class.java) ?: return
             val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) ?: return
             val ageMin = ((SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 60_000_000_000L).toInt()
-            if (ageMin < 0 || ageMin > 30 * 24 * 60) return
+            if (ageMin < 0 || ageMin > LastFixStore.MAX_AGE_MIN) {
+                PelengLog.log("GPS", "fallback ignored, system age=" + ageMin + "m")
+                return
+            }
             fallbackLat = loc.latitude
             fallbackLon = loc.longitude
             fallbackAgeMin = ageMin
@@ -670,14 +704,20 @@ class MainActivity : ComponentActivity() {
         message = null
         val snap = NavState.flow.value
         val fromFix = snap.lat != null && snap.lon != null
+        val fromManual = !fromFix && manualLat != null && manualLon != null
         val originKind = when {
             fromFix -> "fix"
+            fromManual -> "manual"
             fallbackLat != null -> "last"
             else -> "map"
         }
-        val fallback = routeOrigin
-            ?: mapState?.cameraPosition?.target?.let { it.latitude to it.longitude }
-            ?: (55.7539 to 37.6208)
+        val fallback = if (fromManual) {
+            manualLat!! to manualLon!!
+        } else {
+            routeOrigin
+                ?: mapState?.cameraPosition?.target?.let { it.latitude to it.longitude }
+                ?: (55.7539 to 37.6208)
+        }
         val startLat = snap.lat ?: fallback.first
         val startLon = snap.lon ?: fallback.second
         PelengLog.log(
@@ -769,10 +809,11 @@ class MainActivity : ComponentActivity() {
                 return@launch
             }
             if (!fromFix) {
-                message = if (originKind == "last" && fallbackAgeMin != null) {
-                    "НЕТ GPS · МАРШРУТ ОТ ПОСЛЕДНЕЙ ПОЗИЦИИ: " + ageLabel(fallbackAgeMin!!)
-                } else {
-                    "НЕТ GPS · МАРШРУТ ОТ ЦЕНТРА КАРТЫ"
+                message = when {
+                    originKind == "manual" -> "МАРШРУТ ОТ МЕСТА, УКАЗАННОГО ВРУЧНУЮ"
+                    originKind == "last" && fallbackAgeMin != null ->
+                        "НЕТ GPS · МАРШРУТ ОТ ПОСЛЕДНЕЙ ПОЗИЦИИ: " + ageLabel(fallbackAgeMin!!)
+                    else -> "НЕТ GPS · МАРШРУТ ОТ ЦЕНТРА КАРТЫ"
                 }
             }
             if (stairs && options.none { it.stairsM == 0.0 }) {
@@ -830,6 +871,9 @@ private fun PelengScreen(
     fallbackLat: Double?,
     fallbackLon: Double?,
     fallbackAgeMin: Int?,
+    manualLat: Double?,
+    manualLon: Double?,
+    onManualPlace: (Double, Double) -> Unit,
     follow: Boolean,
     recenterTick: Int,
     map: MapLibreMap?,
@@ -884,49 +928,51 @@ private fun PelengScreen(
         }
         searching = true
         delay(180)
-        val nearLat = snap.lat ?: map?.cameraPosition?.target?.latitude
-        val nearLon = snap.lon ?: map?.cameraPosition?.target?.longitude
+        val nearLat = snap.lat ?: manualLat ?: map?.cameraPosition?.target?.latitude
+        val nearLon = snap.lon ?: manualLon ?: map?.cameraPosition?.target?.longitude
         result = withContext(Dispatchers.IO) { search(q, nearLat, nearLon) }
         searching = false
     }
 
-    var centeredLive by remember { mutableStateOf(false) }
-    var centeredFallback by remember { mutableStateOf(false) }
+    var centeredKey by remember { mutableStateOf<String?>(null) }
     var handledRecenter by remember { mutableStateOf(0) }
     LaunchedEffect(
         styleReady, map, snap.lat, snap.lon, snap.state, follow, snap.active, recenterTick,
-        fallbackLat, fallbackLon,
+        fallbackLat, fallbackLon, manualLat, manualLon,
     ) {
         val m = map ?: return@LaunchedEffect
         if (!styleReady) return@LaunchedEffect
         val live = snap.lat != null && snap.lon != null
-        val lat = snap.lat ?: fallbackLat ?: return@LaunchedEffect
-        val lon = snap.lon ?: fallbackLon ?: return@LaunchedEffect
-        PelengMap.updateSelf(m, lat, lon, if (live) hex(trust.color) else hex(Tokens.idle))
+        val manual = !live && manualLat != null && manualLon != null
+        val lat = snap.lat ?: manualLat ?: fallbackLat ?: return@LaunchedEffect
+        val lon = snap.lon ?: manualLon ?: fallbackLon ?: return@LaunchedEffect
+        val key = when {
+            live -> "live"
+            manual -> "manual"
+            else -> "fallback"
+        }
+        val color = when {
+            live -> hex(trust.color)
+            manual -> hex(Tokens.path)
+            else -> hex(Tokens.idle)
+        }
+        PelengMap.updateSelf(m, lat, lon, color)
         if (!follow) return@LaunchedEffect
         val wantsRecenter = recenterTick != handledRecenter
         if (wantsRecenter) handledRecenter = recenterTick
-        val needCenter = wantsRecenter ||
-            (live && !centeredLive) ||
-            (!live && !centeredFallback)
-        if (needCenter) {
+        if (wantsRecenter || key != centeredKey) {
             m.animateCamera(
                 CameraUpdateFactory.newCameraPosition(
                     CameraPosition.Builder()
                         .target(LatLng(lat, lon))
-                        .zoom(if (live) 17.0 else 16.0)
+                        .zoom(if (key == "fallback") 16.0 else 17.0)
                         .tilt(45.0)
                         .build()
                 ),
                 500,
             )
-            if (live) {
-                centeredLive = true
-                PelengLog.log("GPS", "auto-zoom live lat=" + lat + " lon=" + lon)
-            } else {
-                centeredFallback = true
-                PelengLog.log("GPS", "auto-zoom last known lat=" + lat + " lon=" + lon)
-            }
+            centeredKey = key
+            PelengLog.log("GPS", "camera centered key=" + key + " lat=" + lat + " lon=" + lon)
         } else if (snap.active && live) {
             m.cameraPosition = CameraPosition.Builder(m.cameraPosition)
                 .target(LatLng(lat, lon))
@@ -1067,7 +1113,13 @@ private fun PelengScreen(
                 } else {
                     "СПУТНИКИ: ПОИСК"
                 }
-                if (fallbackAgeMin != null) {
+                if (manualLat != null) {
+                    BasicText(
+                        "МОЁ МЕСТО · УКАЗАНО ВРУЧНУЮ",
+                        style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.path),
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                } else if (fallbackAgeMin != null) {
                     BasicText(
                         "ПОСЛЕДНЯЯ ПОЗИЦИЯ: " + ageLabel(fallbackAgeMin),
                         style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.warn),
@@ -1094,6 +1146,12 @@ private fun PelengScreen(
                     "PELENG: ТОЛЬКО GPS",
                     style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.idle)
                 )
+                if (manualLat == null) {
+                    BasicText(
+                        "ДОЛГОЕ НАЖАТИЕ НА КАРТУ — УКАЗАТЬ «Я ЗДЕСЬ»",
+                        style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.idle)
+                    )
+                }
             }
 
             if (query.trim().length >= 2 && result.items.isEmpty() && !searching) {
