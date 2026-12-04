@@ -25,7 +25,7 @@ object Tokens {
 enum class TrustStateUi(val code: Int, val label: String, val color: Color) {
     LOST(0, "НЕТ ПОЗИЦИИ", Tokens.alarm),
     HOLD(1, "ФИКС ОТКЛОНЁН", Tokens.glitch),
-    DEAD_RECKONING(2, "ПО СКОРОСТИ", Tokens.warn),
+    DEAD_RECKONING(2, "УДЕРЖАНИЕ", Tokens.warn),
     DEGRADED(3, "СИГНАЛ СЛАБЫЙ", Tokens.warn),
     TRUSTED(4, "ПЕЛЕНГ", Tokens.signal);
 

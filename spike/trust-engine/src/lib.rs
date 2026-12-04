@@ -88,6 +88,10 @@ pub struct GateConfig {
     pub hold_timeout_ms: i64,
     /// Time after the last accepted fix before giving up entirely, ms.
     pub max_dead_reckoning_ms: i64,
+    /// Extrapolate the last velocity while GNSS is silent. Off until PDR gives
+    /// a real motion source: in a metro this would drag the dot at walking
+    /// speed while the train moves kilometres.
+    pub extrapolate: bool,
 }
 
 impl Default for GateConfig {
@@ -102,7 +106,8 @@ impl Default for GateConfig {
             reacquire_gap_ms: 30_000,
             max_gap_s: 120.0,
             hold_timeout_ms: 30_000,
-            max_dead_reckoning_ms: 300_000,
+            max_dead_reckoning_ms: 120_000,
+            extrapolate: false,
         }
     }
 }
@@ -235,7 +240,11 @@ impl TrustEngine {
         if silent >= self.cfg.hold_timeout_ms {
             self.state = TrustState::DeadReckoning;
             let dt = (now_ms - est.t_ms) as f64 / 1000.0;
-            let (lat, lon) = offset(est.lat, est.lon, est.vn * dt, est.ve * dt);
+            let (lat, lon) = if self.cfg.extrapolate {
+                offset(est.lat, est.lon, est.vn * dt, est.ve * dt)
+            } else {
+                (est.lat, est.lon)
+            };
             return Outcome {
                 state: TrustState::DeadReckoning,
                 accepted: false,
@@ -532,6 +541,32 @@ mod tests {
         }
         assert!(out.accepted);
         assert_eq!(out.state, TrustState::Degraded);
+    }
+
+    #[test]
+    fn dead_reckoning_without_imu_freezes_the_dot() {
+        let mut e = TrustEngine::new(GateConfig::default());
+        walk(&mut e, 0, 5, MSK_LAT, MSK_LON);
+        let last = e.position().unwrap();
+        let out = e.tick(40_000);
+        assert_eq!(out.state, TrustState::DeadReckoning);
+        let p = out.position.unwrap();
+        assert!(haversine_m(p.0, p.1, last.0, last.1) < 1.0, "dot moved while frozen");
+    }
+
+    #[test]
+    fn extrapolation_is_opt_in() {
+        let mut cfg = GateConfig::default();
+        cfg.extrapolate = true;
+        let mut e = TrustEngine::new(cfg);
+        walk(&mut e, 0, 5, MSK_LAT, MSK_LON);
+        let last = e.position().unwrap();
+        let out = e.tick(40_000);
+        let p = out.position.unwrap();
+        assert!(
+            haversine_m(p.0, p.1, last.0, last.1) > 5.0,
+            "extrapolation did not move the dot"
+        );
     }
 
     #[test]
