@@ -19,6 +19,8 @@ object SensorRecorder : SensorEventListener {
     private var sm: SensorManager? = null
     private var refs = 0
     private val counts = HashMap<Int, Int>()
+    private val lastBucket = HashMap<Int, Long>()
+    private var startedAt = 0L
 
     @Synchronized
     fun start(ctx: Context) {
@@ -26,6 +28,7 @@ object SensorRecorder : SensorEventListener {
         if (refs > 1 || sm != null) return
         val m = ctx.getSystemService(SensorManager::class.java) ?: return
         sm = m
+        startedAt = SystemClock.elapsedRealtime()
         val roster = listOf(
             Sensor.TYPE_ACCELEROMETER,
             Sensor.TYPE_GYROSCOPE,
@@ -58,14 +61,38 @@ object SensorRecorder : SensorEventListener {
         if (refs > 0) return
         sm?.unregisterListener(this)
         sm = null
+        val seconds = if (startedAt > 0) {
+            ((SystemClock.elapsedRealtime() - startedAt) / 1000).coerceAtLeast(1)
+        } else {
+            0
+        }
         val summary = counts.entries.joinToString(" ") { (type, n) -> nameOf(type) + "=" + n }
-        PelengLog.log("SENSORS", "SUMMARY " + summary)
+        PelengLog.log("SENSORS", "SUMMARY sec=" + seconds + " " + summary)
         counts.clear()
+        lastBucket.clear()
+        startedAt = 0
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+        // event.timestamp is elapsedRealtimeNanos of the sample itself, not the
+        // batch delivery time; otherwise a whole batch looks like one instant.
+        val t = event.timestamp / 1_000_000
         counts[event.sensor.type] = (counts[event.sensor.type] ?: 0) + 1
-        val t = SystemClock.elapsedRealtime()
+        // The HAL delivers batches at its own rate (85 Hz on the phone), so keep
+        // every event for PDR but write at most 10 lines per second per sensor.
+        val bucketed = when (event.sensor.type) {
+            Sensor.TYPE_ACCELEROMETER,
+            Sensor.TYPE_GYROSCOPE,
+            Sensor.TYPE_ROTATION_VECTOR -> true
+            else -> false
+        }
+        if (bucketed) {
+            // First sample of each 100 ms bucket: exactly 10 lines per second
+            // even when the HAL rate is not a multiple of 10 Hz.
+            val bucket = t / 100L
+            if (lastBucket[event.sensor.type] == bucket) return
+            lastBucket[event.sensor.type] = bucket
+        }
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> PelengLog.sensor("ACC t=" + t + " " + fmt(event.values))
             Sensor.TYPE_GYROSCOPE -> PelengLog.sensor("GYR t=" + t + " " + fmt(event.values))
