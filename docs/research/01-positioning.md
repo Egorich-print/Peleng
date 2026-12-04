@@ -140,3 +140,34 @@ BLE-маяки полезны точечно: метро, вокзалы, тор
 
 > Проверено утверждений: 9; не проверено: полевые замеры, FTM-плотность,
 > лицензии сторонних баз координат.
+
+## 2026-12-04: уточнения для 0.7.0 (проверено по первоисточникам)
+
+| Метод | API без GMS | Точность | Оффлайн | Что нужно |
+|---|---|---|---|---|
+| GNSS, сырые измерения | GnssMeasurement/GnssMeasurementsEvent, GnssStatus, NMEA; API 24+ | кодовая многолучёвость обычно <2–3 м; в каньоне — NLOS | да; API подкачки эфемерид нет | ничего |
+| GNSS, холодный старт | то же | 2–4 мин (тёплый 45 с, горячий 22 с); альманах 180 дней | да | ничего |
+| Соты | TelephonyManager.getAllCellInfo + FINE_LOCATION | одной соты «низкая», метры не гарантированы | да | база вышек |
+| Wi-Fi RSSI | WifiManager.startScan | медиана 0,6 м в обжитой съёмке, не в холодном городе | да, своя радиокарта | съёмка |
+| Wi-Fi RTT | WifiRttManager, API 28+ | 1–2 м при ≥3 FTM-точках | да | FTM-точки |
+| BLE | BluetoothLeScanner, BLUETOOTH_SCAN | только корзины: вплотную / пара метров / >10 м | да | реестр маяков |
+
+Ограничения платформы: Wi-Fi-скан — 4 за 2 мин в foreground и 1 за 30 мин для всех
+фоновых приложений; RTT без лимита в foreground, но нужны FTM-точки; BLE
+neverForLocation вырезает часть маяков из выдачи; approximate location даёт область
+около 3 км²; Android 12+ запрещает старт FGS из фона, а тип location требует
+FOREGROUND_SERVICE_LOCATION.
+
+Базы: MLS закрыт в 2024; beaconDB — public domain, но сам называет себя
+экспериментальным; OpenCellID требует токен и видимую атрибуцию; WiGLE держит
+2,16 млрд Wi-Fi сетей и 31,5 млн вышек, условия перераспределения не подтверждены.
+
+Порядок 0.7.0: GNSS + физический гейт по невязкам и доплеру; PDR + ZUPT + барометр;
+своя радиокарта Wi-Fi; beaconDB/OpenCellID только как грубая подсказка; BLE точечно;
+Wi-Fi RTT последним.
+
+Источники: developer.android.com/develop/sensors-and-location/sensors/gnss;
+.../connectivity/wifi/wifi-scan; .../connectivity/wifi/wifi-rtt;
+.../connectivity/bluetooth/bt-permissions; en.wikipedia.org/wiki/Time_to_first_fix;
+en.wikipedia.org/wiki/Wi-Fi_positioning_system; en.wikipedia.org/wiki/Mobile_phone_tracking;
+beacondb.net; opencellid.org/downloads; wigle.net/stats.

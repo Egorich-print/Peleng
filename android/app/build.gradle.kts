@@ -22,8 +22,8 @@ android {
         applicationId = "dev.peleng.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.5.2"
+        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 9
+        versionName = (project.findProperty("versionName") as String?) ?: "0.6.0"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
@@ -87,4 +87,5 @@ dependencies {
     implementation("androidx.core:core-ktx:1.16.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("org.maplibre.gl:android-sdk:13.8.0")
+    testImplementation("junit:junit:4.13.2")
 }

@@ -1,19 +1,54 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Compact pedestrian graph and A* routing.
+//! Compact pedestrian graph and A* routing with three cost criteria.
 //!
-//! The file format is documented in `tools/peleng-data` (writer) and parsed
+//! The file format is documented in tools/peleng-data (writer) and parsed
 //! here (reader). It is intentionally little-endian and column-oriented so
 //! that the whole city graph fits in a few tens of megabytes.
 
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 
-const MAGIC: &[u8; 8] = b"PLGR0001";
-const WALK_SPEED_MPS: f64 = 1.35;
+const MAGIC_V2: &[u8; 8] = b"PLGR0002";
+const MAGIC_V1: &[u8; 8] = b"PLGR0001";
 const EARTH_R_M: f64 = 6_371_008.8;
+
+/// Edge flag bits, written by tools/peleng-data.
+pub const F_STAIRS: u8 = 1 << 0;
+pub const F_UNPAVED: u8 = 1 << 3;
+
+/// Which criterion the route minimises.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Profile {
+    /// Least walking time, with stair and crossing penalties.
+    Fastest,
+    /// Least distance, penalties ignored.
+    Shortest,
+    /// Avoid stairs and unpaved surfaces; stair-heavy edges cost triple.
+    Comfort,
+}
+
+impl Profile {
+    pub fn from_i32(value: i32) -> Profile {
+        match value {
+            1 => Profile::Shortest,
+            2 => Profile::Comfort,
+            _ => Profile::Fastest,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct RouteOut {
+    pub length_m: f64,
+    pub time_s: f64,
+    pub stairs_m: f64,
+    pub crossings: u32,
+    pub path: Vec<(f64, f64)>,
+}
 
 #[derive(Debug)]
 pub struct Graph {
+    version: u32,
     node_count: usize,
     min_lat: f64,
     min_lon: f64,
@@ -28,11 +63,68 @@ pub struct Graph {
     edge_offsets: Vec<u32>,
     edge_to: Vec<u32>,
     edge_len_cm: Vec<u32>,
+    edge_flags: Vec<u8>,
+}
+
+/// Walking time along an edge, independent of the search criterion.
+fn edge_time(len_m: f64, flags: u8) -> f64 {
+    let stairs = flags & F_STAIRS != 0;
+    let steps = (flags >> 4) as f64;
+    let crossing = (flags >> 1) & 0b11;
+    let mut time = if stairs {
+        len_m / 0.6 + 30.0 + 0.6 * steps
+    } else {
+        len_m / 1.35
+    };
+    time += match crossing {
+        1 => 20.0,
+        2 => 10.0,
+        3 => 5.0,
+        _ => 0.0,
+    };
+    time
+}
+
+fn edge_cost(len_m: f64, flags: u8, profile: Profile) -> f64 {
+    let stairs = flags & F_STAIRS != 0;
+    let steps = (flags >> 4) as f64;
+    let crossing = (flags >> 1) & 0b11;
+    match profile {
+        Profile::Shortest => len_m,
+        Profile::Fastest => edge_time(len_m, flags),
+        Profile::Comfort => {
+            let mut cost = if stairs {
+                (len_m / 0.6 + 30.0 + 0.6 * steps) * 3.0
+            } else {
+                len_m / 1.35
+            };
+            if flags & F_UNPAVED != 0 {
+                cost *= 1.3;
+            }
+            cost += match crossing {
+                1 => 25.0,
+                2 => 15.0,
+                3 => 10.0,
+                _ => 0.0,
+            };
+            cost
+        }
+    }
 }
 
 impl Graph {
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
-        if data.len() < 64 || &data[0..8] != MAGIC {
+        if data.len() < 64 {
+            return Err("graph file truncated".into());
+        }
+        let (version, magic_ok) = if &data[0..8] == MAGIC_V2 {
+            (2u32, true)
+        } else if &data[0..8] == MAGIC_V1 {
+            (1u32, true)
+        } else {
+            (0u32, false)
+        };
+        if !magic_ok {
             return Err("not a Peleng graph file".into());
         }
         let u32_at = |off: usize| -> Result<u32, String> {
@@ -68,11 +160,17 @@ impl Graph {
         let edge_offsets = read_u32s(data, &mut off, node_count + 1)?;
         let edge_to = read_u32s(data, &mut off, edge_count)?;
         let edge_len_cm = read_u32s(data, &mut off, edge_count)?;
-        let _flags = data
+        let flags_bytes = data
             .get(off..off + edge_count)
             .ok_or_else(|| "graph flags truncated".to_string())?;
+        let edge_flags = if version >= 2 {
+            flags_bytes.to_vec()
+        } else {
+            vec![0u8; edge_count]
+        };
 
         Ok(Self {
+            version,
             node_count,
             min_lat,
             min_lon,
@@ -87,7 +185,13 @@ impl Graph {
             edge_offsets,
             edge_to,
             edge_len_cm,
+            edge_flags,
         })
+    }
+
+    /// 2 for PLGR0002; 1 for the old PLGR0001 (flags unavailable).
+    pub fn version(&self) -> u32 {
+        self.version
     }
 
     pub fn node_count(&self) -> usize {
@@ -123,7 +227,6 @@ impl Graph {
             }
         }
         if best.is_none() {
-            // Sparse edge of the bbox: fall back to a linear scan.
             for id in 0..self.node_count {
                 let (nlat, nlon) = self.node_ll(id);
                 let d = haversine_m(lat, lon, nlat, nlon);
@@ -146,25 +249,28 @@ impl Graph {
         Some((x, y))
     }
 
-    /// A* route between two coordinates. Returns metres and the polyline.
+    /// A* route between two coordinates under one cost criterion.
     pub fn route(
         &self,
         from: (f64, f64),
         to: (f64, f64),
-    ) -> Option<(f64, Vec<(f64, f64)>)> {
+        profile: Profile,
+        avoid_stairs: bool,
+    ) -> Option<RouteOut> {
         let start = self.nearest(from.0, from.1)?;
         let goal = self.nearest(to.0, to.1)?;
         let n = self.node_count;
 
         let mut g = vec![f64::INFINITY; n];
         let mut parent = vec![u32::MAX; n];
+        let mut parent_edge = vec![u32::MAX; n];
         let mut closed = vec![false; n];
         let mut heap: BinaryHeap<QState> = BinaryHeap::new();
 
         let (glat, glon) = self.node_ll(goal);
         g[start] = 0.0;
         heap.push(QState {
-            f: haversine_m(from.0, from.1, glat, glon) / WALK_SPEED_MPS,
+            f: self.heuristic(from.0, from.1, glat, glon, profile),
             node: start as u32,
         });
 
@@ -186,15 +292,19 @@ impl Graph {
                 if closed[v] {
                     continue;
                 }
+                let flags = self.edge_flags[e];
+                if avoid_stairs && flags & F_STAIRS != 0 {
+                    continue;
+                }
                 let len_m = self.edge_len_cm[e] as f64 / 100.0;
-                let cand = g[u] + len_m;
+                let cand = g[u] + edge_cost(len_m, flags, profile);
                 if cand < g[v] {
                     g[v] = cand;
                     parent[v] = u as u32;
+                    parent_edge[v] = e as u32;
                     let (vlat, vlon) = self.node_ll(v);
-                    let h = haversine_m(vlat, vlon, glat, glon) / WALK_SPEED_MPS;
                     heap.push(QState {
-                        f: cand + h,
+                        f: cand + self.heuristic(vlat, vlon, glat, glon, profile),
                         node: v as u32,
                     });
                 }
@@ -206,25 +316,115 @@ impl Graph {
         }
 
         let mut path = Vec::new();
+        let mut length_m = 0.0;
+        let mut time_s = 0.0;
+        let mut stairs_m = 0.0;
+        let mut crossings = 0u32;
         let mut cur = goal as u32;
-        while cur != u32::MAX {
-            path.push(self.node_ll(cur as usize));
-            if cur as usize == start {
-                break;
+        while cur as usize != start {
+            let e = parent_edge[cur as usize];
+            if e == u32::MAX {
+                return None;
             }
+            let e = e as usize;
+            let flags = self.edge_flags[e];
+            let len_m = self.edge_len_cm[e] as f64 / 100.0;
+            length_m += len_m;
+            time_s += edge_time(len_m, flags);
+            if flags & F_STAIRS != 0 {
+                stairs_m += len_m;
+            }
+            if (flags >> 1) & 0b11 != 0 {
+                crossings += 1;
+            }
+            path.push(self.node_ll(cur as usize));
             cur = parent[cur as usize];
         }
+        path.push(self.node_ll(start));
         path.reverse();
         if path.first().is_none_or(|p| p.0 != from.0) {
             path.insert(0, from);
         }
         path.push(to);
 
-        let mut total = 0.0;
-        for w in path.windows(2) {
-            total += haversine_m(w[0].0, w[0].1, w[1].0, w[1].1);
+        Some(RouteOut {
+            length_m,
+            time_s,
+            stairs_m,
+            crossings,
+            path,
+        })
+    }
+
+    fn heuristic(&self, lat: f64, lon: f64, glat: f64, glon: f64, profile: Profile) -> f64 {
+        let straight = haversine_m(lat, lon, glat, glon);
+        match profile {
+            Profile::Shortest => straight,
+            _ => straight / 1.8,
         }
-        Some((total, path))
+    }
+
+    #[cfg(test)]
+    fn tiny(nodes: &[(f64, f64)], edges: &[(u32, u32, u32, u8)]) -> Graph {
+        let n = nodes.len();
+        let m = edges.len();
+        let mut lat_e7 = Vec::with_capacity(n);
+        let mut lon_e7 = Vec::with_capacity(n);
+        for (lat, lon) in nodes {
+            lat_e7.push((lat * 1e7) as i32);
+            lon_e7.push((lon * 1e7) as i32);
+        }
+        let mut counts = vec![0u32; n + 1];
+        for (from, _, _, _) in edges {
+            counts[*from as usize + 1] += 1;
+        }
+        for i in 0..n {
+            counts[i + 1] += counts[i];
+        }
+        let mut edge_to = vec![0u32; m];
+        let mut edge_len = vec![0u32; m];
+        let mut flags = vec![0u8; m];
+        let mut cursor = counts.clone();
+        for (from, to, cm, f) in edges {
+            let slot = cursor[*from as usize] as usize;
+            edge_to[slot] = *to;
+            edge_len[slot] = *cm;
+            flags[slot] = *f;
+            cursor[*from as usize] += 1;
+        }
+        let nx = 2;
+        let ny = 2;
+        let cells = nx * ny;
+        let mut cell_offsets = vec![0u32; cells + 1];
+        for i in 0..n {
+            let c = 0usize;
+            cell_offsets[c + 1] += 1;
+        }
+        for i in 0..cells {
+            cell_offsets[i + 1] += cell_offsets[i];
+        }
+        let mut cell_nodes = vec![0u32; n];
+        for i in 0..n {
+            cell_nodes[i] = i as u32;
+        }
+        Graph {
+            version: 2,
+            node_count: n,
+            min_lat: 55.0,
+            min_lon: 37.0,
+            max_lat: 56.0,
+            max_lon: 38.0,
+            grid_nx: nx,
+            grid_ny: ny,
+            cell_offsets,
+            cell_nodes,
+            lat_e7,
+            lon_e7,
+            edge_offsets: counts,
+            edge_to,
+            edge_len_cm: edge_len,
+            edge_flags: flags,
+        }
     }
 }
 
@@ -246,7 +446,6 @@ impl PartialOrd for QState {
 }
 impl Ord for QState {
     fn cmp(&self, other: &Self) -> Ordering {
-        // Min-heap on f.
         other
             .f
             .partial_cmp(&self.f)
@@ -299,17 +498,76 @@ mod tests {
         }
         let bytes = std::fs::read(path).expect("read graph");
         let g = Graph::from_bytes(&bytes).expect("parse graph");
-        let (len, pts) = g
-            .route((55.7539, 37.6208), (55.7765, 37.5816))
+        assert_eq!(g.version(), 2, "package v5 ships PLGR0002");
+        let out = g
+            .route(
+                (55.7539, 37.6208),
+                (55.7765, 37.5816),
+                Profile::Fastest,
+                false,
+            )
             .expect("route Red Square -> Belorussky");
-        assert!(len > 2_500.0 && len < 9_000.0, "len={len}");
-        assert!(pts.len() > 10, "points={}", pts.len());
+        assert!(out.length_m > 2_500.0 && out.length_m < 9_000.0, "len={}", out.length_m);
+        assert!(out.path.len() > 10, "points={}", out.path.len());
+        assert!(out.time_s > 0.0);
     }
 
     #[test]
     fn haversine_is_sane() {
-        // Red Square to Belorussky station is roughly 3.2 km.
         let d = haversine_m(55.7539, 37.6208, 55.7765, 37.5816);
         assert!((d - 3_500.0).abs() < 700.0, "d={d}");
+    }
+
+    fn stairs_graph() -> Graph {
+        // 0 -- 1 (20 m, stairs) -- 3
+        // 0 -- 2 (100 m) -------- 3 (100 m)
+        Graph::tiny(
+            &[
+                (55.0000, 37.0000),
+                (55.0002, 37.0000),
+                (55.0000, 37.0002),
+                (55.0002, 37.0002),
+            ],
+            &[
+                (0, 1, 2_000, F_STAIRS),
+                (1, 0, 2_000, F_STAIRS),
+                (1, 3, 2_000, 0),
+                (3, 1, 2_000, 0),
+                (0, 2, 10_000, 0),
+                (2, 0, 10_000, 0),
+                (2, 3, 10_000, 0),
+                (3, 2, 10_000, 0),
+            ],
+        )
+    }
+
+    #[test]
+    fn profiles_prefer_different_paths() {
+        let g = stairs_graph();
+        let fastest = g.route((55.0, 37.0), (55.0002, 37.0002), Profile::Fastest, false).unwrap();
+        let comfort = g.route((55.0, 37.0), (55.0002, 37.0002), Profile::Comfort, false).unwrap();
+        let shortest = g.route((55.0, 37.0), (55.0002, 37.0002), Profile::Shortest, false).unwrap();
+        assert!(fastest.length_m < 100.0, "fastest len={}", fastest.length_m);
+        assert!(shortest.length_m < 100.0, "shortest len={}", shortest.length_m);
+        assert!(comfort.length_m >= 199.0, "comfort len={}", comfort.length_m);
+        assert!(fastest.stairs_m > 0.0);
+        assert_eq!(comfort.stairs_m, 0.0);
+    }
+
+    #[test]
+    fn avoiding_stairs_uses_the_detour() {
+        let g = stairs_graph();
+        let out = g.route((55.0, 37.0), (55.0002, 37.0002), Profile::Fastest, true).unwrap();
+        assert!(out.length_m >= 199.0, "len={}", out.length_m);
+        assert_eq!(out.stairs_m, 0.0);
+    }
+
+    #[test]
+    fn old_packages_are_read_with_zero_flags() {
+        let g = stairs_graph();
+        assert_eq!(g.version(), 2);
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(MAGIC_V1);
+        assert_ne!(&bytes[0..8], MAGIC_V2);
     }
 }

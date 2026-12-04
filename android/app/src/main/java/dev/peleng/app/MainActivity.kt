@@ -64,6 +64,7 @@ import dev.peleng.app.data.PackageInstaller
 import dev.peleng.app.data.PackageStore
 import dev.peleng.app.data.Place
 import dev.peleng.app.data.SearchDb
+import dev.peleng.app.data.SearchResult
 import dev.peleng.app.map.PelengMap
 import dev.peleng.app.nav.Geo
 import dev.peleng.app.nav.NavSnapshot
@@ -86,14 +87,26 @@ import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 
-data class RouteResult(val lengthM: Double, val points: List<Pair<Double, Double>>)
+data class RouteOption(
+    val profile: Int,
+    val label: String,
+    val lengthM: Double,
+    val timeS: Double,
+    val stairsM: Double,
+    val crossings: Int,
+    val points: List<Pair<Double, Double>>,
+)
+
+private val ROUTE_LABELS = listOf("БЫСТРЕЙШИЙ", "КОРОТКИЙ", "УДОБНЫЙ")
 
 class MainActivity : ComponentActivity() {
     private lateinit var mapView: MapView
     private var mapState by mutableStateOf<MapLibreMap?>(null)
     private var styleReady by mutableStateOf(false)
     private var follow by mutableStateOf(true)
-    private var route by mutableStateOf<RouteResult?>(null)
+    private var route by mutableStateOf<RouteOption?>(null)
+    private var routes by mutableStateOf<List<RouteOption>>(emptyList())
+    private var avoidStairs by mutableStateOf(false)
     private var busy by mutableStateOf(false)
     private var message by mutableStateOf<String?>(null)
     private var selected by mutableStateOf<Place?>(null)
@@ -121,6 +134,11 @@ class MainActivity : ComponentActivity() {
                 values.sort()
                 previewCn0 = values[values.size / 2]
             }
+            var used = 0
+            for (i in 0 until status.satelliteCount) {
+                if (status.usedInFix(i)) used++
+            }
+            NavState.quality(used)
         }
     }
 
@@ -161,6 +179,12 @@ class MainActivity : ComponentActivity() {
         get() = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+
+    private val coarseLocationGranted: Boolean
+        get() = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_COARSE_LOCATION,
         ) == PackageManager.PERMISSION_GRANTED
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -206,6 +230,9 @@ class MainActivity : ComponentActivity() {
             val snap by NavState.flow.collectAsState()
             val ctx = LocalContext.current
             val searchDb = remember { PackageStore.placesDb(ctx)?.let { SearchDb(it) } }
+            LaunchedEffect(searchDb) {
+                withContext(Dispatchers.IO) { searchDb?.warm() }
+            }
             DisposableEffect(Unit) { onDispose { searchDb?.close() } }
             val launcher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions()
@@ -228,6 +255,7 @@ class MainActivity : ComponentActivity() {
                 selected = selected,
                 packageReady = PackageStore.isInstalled(ctx),
                 hasLocation = hasLocation,
+                needsPrecise = coarseLocationGranted && !fineLocationGranted,
                 follow = follow,
                 map = mapState,
                 styleReady = styleReady,
@@ -248,10 +276,21 @@ class MainActivity : ComponentActivity() {
                         )
                     )
                 },
-                search = { q, lat, lon -> searchDb?.search(q, lat, lon) ?: emptyList() },
+                search = { q, lat, lon -> searchDb?.search(q, lat, lon) ?: SearchResult() },
                 onRequestPermissions = { launcher.launch(requiredPermissions()) },
                 onSelect = { place -> select(place) },
-                onRoute = { place -> buildRoute(place) },
+                onRoute = { place -> buildRoutes(place) },
+                routes = routes,
+                avoidStairs = avoidStairs,
+                onAvoidStairs = { value ->
+                    avoidStairs = value
+                    selected?.let { buildRoutes(it, keepSelection = true) }
+                },
+                onSelectRoute = { option ->
+                    route = option
+                    NavState.destination(selected?.name, selected?.lat, selected?.lon, option.lengthM)
+                    mapState?.let { m -> PelengMap.updateRoute(m, option.points) }
+                },
                 onStart = {
                     if (!fineLocationGranted) {
                         launcher.launch(requiredPermissions())
@@ -270,6 +309,7 @@ class MainActivity : ComponentActivity() {
                 onRecenter = { follow = true },
                 onClearRoute = {
                     route = null
+                    routes = emptyList()
                     selected = null
                     NavState.destination(null, null, null, null)
                     mapState?.let {
@@ -278,6 +318,25 @@ class MainActivity : ComponentActivity() {
                     }
                 },
             )
+        }
+
+        val routeTo = intent?.getStringExtra("routeTo")
+        if (routeTo != null) {
+            intent?.removeExtra("routeTo")
+            if (intent?.getBooleanExtra("avoidStairs", false) == true) avoidStairs = true
+            window.decorView.postDelayed({
+                lifecycleScope.launch {
+                    val db = PackageStore.placesDb(this@MainActivity)?.let { SearchDb(it) }
+                    val hit = withContext(Dispatchers.IO) { db?.search(routeTo)?.items?.firstOrNull() }
+                    db?.close()
+                    if (hit != null) {
+                        select(hit)
+                        buildRoutes(hit)
+                    } else {
+                        message = "DEBUG: НЕ НАЙДЕНО"
+                    }
+                }
+            }, 2500)
         }
 
         if (testZip != null) {
@@ -452,22 +511,25 @@ class MainActivity : ComponentActivity() {
         return graphHandle
     }
 
-    private fun buildRoute(place: Place) {
+    private fun buildRoutes(place: Place, keepSelection: Boolean = false) {
         if (busy) return
         busy = true
         message = null
         val snap = NavState.flow.value
         val startLat = snap.lat ?: routeOrigin?.first ?: 55.7539
         val startLon = snap.lon ?: routeOrigin?.second ?: 37.6208
+        val stairs = avoidStairs
         lifecycleScope.launch {
             var missing = false
             var outside = false
-            val array = withContext(Dispatchers.Default) {
+            var oldPackage = false
+            val options = withContext(Dispatchers.Default) {
                 val h = graph()
                 if (h == 0L) {
                     missing = true
-                    null
+                    emptyList()
                 } else {
+                    if (RouteBridge.graphVersion(h) < 2) oldPackage = true
                     val sn = RouteBridge.nearest(h, startLat, startLon)
                     val dn = RouteBridge.nearest(h, place.lat, place.lon)
                     if (sn == null || dn == null ||
@@ -475,9 +537,33 @@ class MainActivity : ComponentActivity() {
                         Geo.distanceM(place.lat, place.lon, dn[0], dn[1]) > 3_000
                     ) {
                         outside = true
-                        null
+                        emptyList()
                     } else {
-                        RouteBridge.route(h, startLat, startLon, place.lat, place.lon)
+                        val out = ArrayList<RouteOption>(3)
+                        for (profile in 0..2) {
+                            val arr = RouteBridge.route2(
+                                h, startLat, startLon, place.lat, place.lon, profile, stairs,
+                            ) ?: continue
+                            if (arr.size < 7) continue
+                            val pts = ArrayList<Pair<Double, Double>>((arr.size - 5) / 2)
+                            var i = 5
+                            while (i + 1 < arr.size) {
+                                pts.add(arr[i] to arr[i + 1])
+                                i += 2
+                            }
+                            out.add(
+                                RouteOption(
+                                    profile = profile,
+                                    label = ROUTE_LABELS[profile],
+                                    lengthM = arr[0],
+                                    timeS = arr[1],
+                                    stairsM = arr[2],
+                                    crossings = arr[3].toInt(),
+                                    points = pts,
+                                )
+                            )
+                        }
+                        dedupe(out)
                     }
                 }
             }
@@ -490,37 +576,65 @@ class MainActivity : ComponentActivity() {
                 message = "ТОЧКА ВНЕ ЗОНЫ ПЕШЕХОДНОГО ГРАФА"
                 return@launch
             }
-            if (array == null || array.isEmpty()) {
+            if (oldPackage) {
+                message = "ПАКЕТ УСТАРЕЛ, УСТАНОВИТЕ V5"
+            }
+            if (options.isEmpty()) {
                 message = "ПЕШЕХОДНЫЙ МАРШРУТ НЕ НАЙДЕН"
                 return@launch
             }
-            val length = array[0]
-            val pts = ArrayList<Pair<Double, Double>>((array.size - 1) / 2)
-            var i = 1
-            while (i + 1 < array.size) {
-                pts.add(array[i] to array[i + 1])
-                i += 2
+            if (stairs && options.none { it.stairsM == 0.0 }) {
+                message = "ОБХОДА БЕЗ ЛЕСТНИЦ НЕТ"
             }
-            route = RouteResult(length, pts)
+            android.util.Log.i(
+                "PelengRoute",
+                "avoidStairs=" + stairs + " routes=" +
+                    options.joinToString(";") {
+                        it.label + " " + String.format("%.0f", it.lengthM) + "m " +
+                            String.format("%.0f", it.timeS) + "s stairs=" +
+                            String.format("%.0f", it.stairsM) + " cross=" + it.crossings
+                    },
+            )
             selected = place
-            NavState.destination(place.name, place.lat, place.lon, length)
+            routes = options
+            val chosen = if (keepSelection) {
+                options.firstOrNull { it.profile == (route?.profile ?: -1) } ?: options.first()
+            } else {
+                options.first()
+            }
+            route = chosen
+            NavState.destination(place.name, place.lat, place.lon, chosen.lengthM)
             mapState?.let { m ->
-                PelengMap.updateRoute(m, pts)
+                PelengMap.updateRoute(m, chosen.points)
                 PelengMap.updateDestination(m, place.lat, place.lon)
             }
         }
+    }
+
+    /** Collapses options that share geometry; three identical lines would be a lie. */
+    private fun dedupe(options: List<RouteOption>): List<RouteOption> {
+        val out = ArrayList<RouteOption>(options.size)
+        for (o in options) {
+            val duplicate = out.any { p ->
+                p.points.size == o.points.size &&
+                    kotlin.math.abs(p.lengthM - o.lengthM) < (o.lengthM * 0.01).coerceAtLeast(5.0)
+            }
+            if (!duplicate) out.add(o)
+        }
+        return out
     }
 }
 
 @Composable
 private fun PelengScreen(
     snap: NavSnapshot,
-    route: RouteResult?,
+    route: RouteOption?,
     busy: Boolean,
     message: String?,
     selected: Place?,
     packageReady: Boolean,
     hasLocation: Boolean,
+    needsPrecise: Boolean,
     follow: Boolean,
     map: MapLibreMap?,
     styleReady: Boolean,
@@ -532,10 +646,14 @@ private fun PelengScreen(
     installStage: String,
     installError: String?,
     onImport: () -> Unit,
-    search: (String, Double?, Double?) -> List<Place>,
+    search: (String, Double?, Double?) -> SearchResult,
     onRequestPermissions: () -> Unit,
     onSelect: (Place) -> Unit,
     onRoute: (Place) -> Unit,
+    routes: List<RouteOption>,
+    avoidStairs: Boolean,
+    onAvoidStairs: (Boolean) -> Unit,
+    onSelectRoute: (RouteOption) -> Unit,
     onStart: () -> Unit,
     onStop: () -> Unit,
     onRecenter: () -> Unit,
@@ -544,16 +662,16 @@ private fun PelengScreen(
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     var query by remember { mutableStateOf(initialQuery) }
-    var results by remember { mutableStateOf<List<Place>>(emptyList()) }
+    var result by remember { mutableStateOf(SearchResult()) }
     var searching by remember { mutableStateOf(false) }
     val resultsScroll = rememberScrollState()
-    LaunchedEffect(results) { resultsScroll.scrollTo(0) }
+    LaunchedEffect(result) { resultsScroll.scrollTo(0) }
     val trust = TrustStateUi.of(snap.state)
 
     LaunchedEffect(query) {
         val q = query.trim()
         if (q.length < 2) {
-            results = emptyList()
+            result = SearchResult()
             searching = false
             return@LaunchedEffect
         }
@@ -561,7 +679,7 @@ private fun PelengScreen(
         delay(180)
         val nearLat = snap.lat ?: map?.cameraPosition?.target?.latitude
         val nearLon = snap.lon ?: map?.cameraPosition?.target?.longitude
-        results = withContext(Dispatchers.IO) { search(q, nearLat, nearLon) }
+        result = withContext(Dispatchers.IO) { search(q, nearLat, nearLon) }
         searching = false
     }
 
@@ -620,8 +738,9 @@ private fun PelengScreen(
                 val lon = snap.lon
                 if (lat != null && lon != null) {
                     val acc = if (snap.accuracyM > 0f) String.format(" · ±%.0f М", snap.accuracyM) else ""
+                    val sats = if (snap.sats > 0) "GPS " + snap.sats + " · " else ""
                     BasicText(
-                        String.format("%.5f, %.5f", lat, lon) + acc,
+                        sats + String.format("%.5f, %.5f", lat, lon) + acc,
                         style = MonoSmall.copy(fontSize = 9.sp)
                     )
                 }
@@ -654,13 +773,21 @@ private fun PelengScreen(
                         "×",
                         style = Mono.copy(fontSize = 18.sp, color = Tokens.idle),
                         modifier = Modifier
-                            .clickable { query = ""; results = emptyList() }
+                            .clickable { query = ""; result = SearchResult() }
                             .padding(horizontal = 6.dp)
                     )
                 }
             }
 
-            if (results.isNotEmpty()) {
+            if (result.corrected != null) {
+                BasicText(
+                    "ИСПРАВЛЕНО: " + result.corrected!!.uppercase(),
+                    style = MonoSmall.copy(color = Tokens.warn),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                )
+            }
+
+            if (result.items.isNotEmpty()) {
                 Column(
                     Modifier
                         .fillMaxWidth()
@@ -668,13 +795,18 @@ private fun PelengScreen(
                         .background(Tokens.raise)
                         .verticalScroll(resultsScroll)
                 ) {
-                    results.forEach { p ->
+                    result.items.forEach { p ->
+                        val dist = if (snap.lat != null && snap.lon != null) {
+                            Geo.distanceM(snap.lat!!, snap.lon!!, p.lat, p.lon)
+                        } else {
+                            null
+                        }
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .clickable {
                                     query = ""
-                                    results = emptyList()
+                                    result = SearchResult()
                                     focus.clearFocus()
                                     keyboard?.hide()
                                     onSelect(p)
@@ -684,7 +816,8 @@ private fun PelengScreen(
                         ) {
                             Column(Modifier.weight(1f)) {
                                 BasicText(p.name, style = Mono.copy(color = Tokens.paper))
-                                BasicText(p.kind.uppercase(), style = MonoSmall)
+                                val suffix = if (dist != null) String.format(" · %.0f М", dist) else ""
+                                BasicText(p.kind.uppercase() + suffix, style = MonoSmall)
                             }
                         }
                     }
@@ -693,13 +826,17 @@ private fun PelengScreen(
 
             if (snap.lat == null) {
                 BasicText(
-                    "ЖДУ GPS · WI-FI И СОТЫ НЕ ИСПОЛЬЗУЮТСЯ",
+                    "ЖДУ GPS · ПЕРВЫЙ ФИКС БЕЗ СЕТИ: ДО 2–4 МИН",
                     style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.idle),
                     modifier = Modifier.padding(top = 6.dp)
                 )
+                BasicText(
+                    "PELENG: ТОЛЬКО GPS",
+                    style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.idle)
+                )
             }
 
-            if (query.trim().length >= 2 && results.isEmpty() && !searching) {
+            if (query.trim().length >= 2 && result.items.isEmpty() && !searching) {
                 BasicText(
                     "НИЧЕГО НЕ НАЙДЕНО",
                     style = MonoSmall.copy(color = Tokens.warn),
@@ -723,6 +860,14 @@ private fun PelengScreen(
                 BasicText(
                     "ОШИБКА УСТАНОВКИ: " + installError,
                     style = MonoSmall.copy(color = Tokens.alarm)
+                )
+            }
+            if (needsPrecise) {
+                Spacer(Modifier.height(8.dp))
+                BasicText(
+                    "НУЖНА ТОЧНАЯ ГЕОПОЗИЦИЯ · БЕЗ НЕЁ ПЕЛЕНГ НЕ РАБОТАЕТ",
+                    style = MonoSmall.copy(color = Tokens.warn),
+                    modifier = Modifier.clickable { onRequestPermissions() }
                 )
             }
             if (!hasLocation) {
@@ -760,27 +905,49 @@ private fun PelengScreen(
                 if (destName != null) {
                     BasicText(destName, style = TextStyle(color = Tokens.paper, fontSize = 15.sp))
                     Spacer(Modifier.height(6.dp))
-                    val len = route?.lengthM ?: snap.routeLengthM
-                    if (len != null) {
-                        val meters = if (snap.lat != null && snap.lon != null && snap.destLat != null && snap.destLon != null) {
-                            Geo.distanceM(snap.lat, snap.lon, snap.destLat, snap.destLon)
-                        } else {
-                            len
-                        }
-                        val eta = meters / 1.35 / 60.0
+                    val chosen = route
+                    if (chosen != null) {
                         BasicText(
-                            String.format("%.2f КМ · %.0f МИН · ПЕШКОМ", meters / 1000.0, eta),
+                            String.format(
+                                "%.2f КМ · %s МИН · ПЕШКОМ",
+                                chosen.lengthM / 1000.0,
+                                minutesRange(chosen.timeS),
+                            ),
                             style = Mono
                         )
                     } else {
                         BasicText("МАРШРУТ НЕ ПОСТРОЕН", style = MonoSmall)
+                    }
+                    if (routes.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        routes.forEach { option ->
+                            RouteRow(
+                                option = option,
+                                selected = chosen?.profile == option.profile,
+                                onClick = { onSelectRoute(option) },
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        BasicText(
+                            "ИЗБЕГАТЬ ЛЕСТНИЦ: " + if (avoidStairs) "ДА" else "НЕТ",
+                            style = MonoSmall.copy(
+                                color = if (avoidStairs) Tokens.signal else Tokens.idle,
+                            ),
+                            modifier = Modifier.clickable { onAvoidStairs(!avoidStairs) },
+                        )
+                        if (chosen != null && chosen.stairsM > 0.0) {
+                            BasicText(
+                                String.format("ЛЕСТНИЦЫ: %.0f М", chosen.stairsM),
+                                style = MonoSmall.copy(color = Tokens.warn),
+                            )
+                        }
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (snap.active) {
                             PButton("СТОП", Tokens.glitch, Tokens.void, onClick = onStop)
                         } else {
-                            if (route == null && selected != null) {
+                            if (routes.isEmpty() && selected != null) {
                                 PButton(
                                     if (busy) "СЧИТАЮ…" else "МАРШРУТ",
                                     Tokens.path,
@@ -788,7 +955,7 @@ private fun PelengScreen(
                                     enabled = !busy,
                                 ) { onRoute(selected) }
                             }
-                            if (route != null) {
+                            if (routes.isNotEmpty()) {
                                 PButton("СТАРТ", Tokens.signal, Tokens.void, onClick = onStart)
                             }
                             PButton("СБРОС", Tokens.line, Tokens.paper, onClick = onClearRoute)
@@ -877,6 +1044,41 @@ private fun PButton(
             )
         )
     }
+}
+
+@Composable
+private fun RouteRow(option: RouteOption, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(if (selected) Tokens.lineDim else Tokens.void)
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            option.label,
+            style = MonoSmall.copy(
+                color = if (selected) Tokens.signal else Tokens.idle,
+                fontSize = 9.sp,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        BasicText(
+            String.format("%.2f КМ · %s МИН", option.lengthM / 1000.0, minutesRange(option.timeS)),
+            style = Mono.copy(
+                color = if (selected) Tokens.paper else Tokens.idle,
+                fontSize = 11.sp,
+            ),
+        )
+    }
+}
+
+private fun minutesRange(timeS: Double): String {
+    val minutes = timeS / 60.0
+    val low = maxOf(1, Math.round(minutes * 0.9).toInt())
+    val high = maxOf(low + 1, Math.round(minutes * 1.15).toInt())
+    return low.toString() + "–" + high
 }
 
 private fun hex(color: Color): String =

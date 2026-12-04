@@ -58,6 +58,11 @@ class NavigationService : Service(), LocationListener {
                 values.sort()
                 cn0 = values[values.size / 2]
             }
+            var used = 0
+            for (i in 0 until status.satelliteCount) {
+                if (status.usedInFix(i)) used++
+            }
+            NavState.quality(used)
         }
     }
 

@@ -9,7 +9,7 @@ use jni::objects::{JClass, JObject, JString};
 use jni::sys::{jboolean, jdouble, jdoubleArray, jint, jlong, jstring};
 use peleng_trust::{Fix, GateConfig, TrustEngine, TrustState};
 
-use crate::graph::Graph;
+use crate::graph::{Graph, Profile};
 
 pub struct GateHandle {
     engine: Mutex<TrustEngine>,
@@ -192,12 +192,71 @@ pub extern "system" fn Java_dev_peleng_app_core_RouteBridge_route(
     let Some(h) = (unsafe { (handle as *mut GraphHandle).as_ref() }) else {
         return std::ptr::null_mut();
     };
-    let Some((length, path)) = h.graph.route((a_lat, a_lon), (b_lat, b_lon)) else {
+    let Some(out) = h
+        .graph
+        .route((a_lat, a_lon), (b_lat, b_lon), Profile::Fastest, false)
+    else {
         return std::ptr::null_mut();
     };
+    let (length, path) = (out.length_m, out.path);
     let mut flat: Vec<f64> = Vec::with_capacity(1 + path.len() * 2);
     flat.push(length);
     for (lat, lon) in path {
+        flat.push(lat);
+        flat.push(lon);
+    }
+    let Ok(arr) = env.new_double_array(flat.len() as i32) else {
+        return std::ptr::null_mut();
+    };
+    if env.set_double_array_region(&arr, 0, &flat).is_err() {
+        return std::ptr::null_mut();
+    }
+    arr.into_raw()
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peleng_app_core_RouteBridge_graphVersion(
+    _env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+) -> jint {
+    let Some(h) = (unsafe { (handle as *mut GraphHandle).as_ref() }) else {
+        return 0;
+    };
+    h.graph.version() as jint
+}
+
+/// Profile-aware route: [length_m, time_s, stairs_m, crossings, point_count, lat, lon, ...].
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_peleng_app_core_RouteBridge_route2(
+    mut env: JNIEnv,
+    _this: JObject,
+    handle: jlong,
+    a_lat: jdouble,
+    a_lon: jdouble,
+    b_lat: jdouble,
+    b_lon: jdouble,
+    profile: jint,
+    avoid_stairs: jboolean,
+) -> jdoubleArray {
+    let Some(h) = (unsafe { (handle as *mut GraphHandle).as_ref() }) else {
+        return std::ptr::null_mut();
+    };
+    let Some(out) = h.graph.route(
+        (a_lat, a_lon),
+        (b_lat, b_lon),
+        Profile::from_i32(profile),
+        avoid_stairs != 0,
+    ) else {
+        return std::ptr::null_mut();
+    };
+    let mut flat: Vec<f64> = Vec::with_capacity(5 + out.path.len() * 2);
+    flat.push(out.length_m);
+    flat.push(out.time_s);
+    flat.push(out.stairs_m);
+    flat.push(out.crossings as f64);
+    flat.push(out.path.len() as f64);
+    for (lat, lon) in out.path {
         flat.push(lat);
         flat.push(lon);
     }

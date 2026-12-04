@@ -2,6 +2,7 @@
 package dev.peleng.app.data
 
 import android.database.sqlite.SQLiteDatabase
+import android.util.Log
 import dev.peleng.app.nav.Geo
 import java.io.File
 
@@ -10,11 +11,32 @@ data class Place(
     val kind: String,
     val lat: Double,
     val lon: Double,
+    val street: String = "",
+    val house: String = "",
+    val city: String = "",
+    val prio: Int = 3,
 )
 
-/** Read-only FTS4 search over the offline package. Never touches the network. */
+/** Items plus the typo correction that produced them, if any. */
+data class SearchResult(
+    val items: List<Place> = emptyList(),
+    val corrected: String? = null,
+)
+
+/**
+ * Read-only FTS4 search over the offline package. Never touches the network.
+ *
+ * Schema 2 adds street/house/city columns, a street vocabulary for typo
+ * correction and a prio-driven ranking. A v1 package keeps working through
+ * the legacy query, so an old data package does not silence the search.
+ */
 class SearchDb(private val file: File) {
     private var db: SQLiteDatabase? = null
+    private var schema = 1
+    private var vocab: List<String>? = null
+    private var vocabSet: HashSet<String>? = null
+
+    private data class Hit(val place: Place, val exact: Boolean)
 
     private fun open(): SQLiteDatabase? {
         db?.let { return it }
@@ -24,8 +46,22 @@ class SearchDb(private val file: File) {
         } catch (_: Exception) {
             return null
         }
+        schema = try {
+            opened.rawQuery("SELECT value FROM meta WHERE key='schema'", null).use { c ->
+                if (c.moveToFirst()) c.getString(0)?.toIntOrNull() ?: 1 else 1
+            }
+        } catch (_: Exception) {
+            1
+        }
         db = opened
         return opened
+    }
+
+    fun isModern(): Boolean = open() != null && schema >= 2
+
+    /** Builds the typo vocabulary ahead of the first misspelled query. */
+    fun warm() {
+        vocabulary()
     }
 
     fun search(
@@ -33,80 +69,198 @@ class SearchDb(private val file: File) {
         nearLat: Double? = null,
         nearLon: Double? = null,
         limit: Int = 8,
-    ): List<Place> {
-        val cleaned = input
-            .lowercase()
-            .replace('ё', 'е')
-            .split(Regex("\\s+"))
-            .mapNotNull { token ->
-                token.filter { it.isLetterOrDigit() }.takeIf { it.isNotBlank() }
-            }
-        if (cleaned.isEmpty()) return emptyList()
+    ): SearchResult {
+        val started = System.nanoTime()
+        var groups = QueryNorm.tokenGroups(input)
+        if (groups.isEmpty()) return SearchResult()
 
-        fun containsAll(text: String, parts: List<String>): Boolean {
-            val words = text.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotBlank() }
-            return parts.all { t -> words.any { w -> w.startsWith(t) } }
+        var corrected: String? = null
+        var rows = runFts(groups)
+        if (rows.isEmpty()) {
+            val fix = fuzzyFix(groups)
+            if (fix != null) {
+                groups = fix.first
+                corrected = fix.second
+                rows = runFts(groups)
+            }
         }
 
-        // A multi-token MATCH returned nothing on the test phone, while the
-        // shipped database answers "метро* AND люблино*" with 19 rows on the
-        // host (SQLite 3.54.1): FTS4 supports AND, and the exact cause of the
-        // discrepancy is not established. Keep the single-token strategy as a
-        // robustness and result-size measure, not as a platform workaround.
-        fun runSearch(parts: List<String>): List<Place> {
-            if (parts.isEmpty()) return emptyList()
-            val ftsToken = parts.maxByOrNull { it.length } ?: return emptyList()
-            val sql = "SELECT name, kind, lat, lon, text FROM places WHERE places MATCH ? LIMIT 500"
-            val rows = ArrayList<Pair<Place, String>>()
-            try {
-                open()?.rawQuery(sql, arrayOf(ftsToken + "*"))?.use { c ->
-                    while (c.moveToNext()) {
-                        val name = c.getString(0) ?: continue
-                        rows.add(
-                            Place(
-                                name = name,
-                                kind = c.getString(1) ?: "",
-                                lat = c.getDouble(2),
-                                lon = c.getDouble(3),
-                            ) to (c.getString(4) ?: "")
-                        )
-                    }
-                }
-            } catch (_: Exception) {
-                return emptyList()
-            }
-            return rows.filter { containsAll(it.second, parts) }.map { it.first }
-        }
-
-        // If the full query finds nothing, retry without the trailing tokens:
-        // "Перервинский бульвар 14к2" falls back to the street when OSM has
-        // no such house number.
-        var out = runSearch(cleaned)
-        var n = cleaned.size - 1
-        while (out.isEmpty() && n >= 1) {
-            out = runSearch(cleaned.take(n))
+        var n = groups.size - 1
+        while (rows.isEmpty() && n >= 1) {
+            rows = runFts(groups.take(n))
             n -= 1
         }
 
-        if (nearLat == null || nearLon == null) {
-            return out.distinctBy { it.name }.take(limit)
-        }
-        val best = HashMap<String, Pair<Place, Double>>()
-        for (p in out) {
-            val d = Geo.distanceM(nearLat, nearLon, p.lat, p.lon)
-            val current = best[p.name]
-            if (current == null || d < current.second) {
-                best[p.name] = p to d
+        val ranked = rows
+            .map { hit ->
+                hit.place to QueryNorm.score(
+                    prio = hit.place.prio,
+                    matchedTokens = groups.size,
+                    exact = hit.exact,
+                    distanceM = distance(nearLat, nearLon, hit.place),
+                )
+            }
+            .sortedByDescending { it.second }
+            .map { it.first }
+            .distinctBy { it.name to (it.lat * 1e6).toLong() }
+            .take(limit)
+        val out = SearchResult(ranked, corrected)
+        val elapsed = (System.nanoTime() - started) / 1_000_000
+        Log.d(
+            "PelengSearch",
+            "q=" + input + " ms=" + elapsed + " hits=" + out.items.size +
+                (if (corrected != null) " fix=" + corrected else "") +
+                " top=" + out.items.take(3).joinToString(";") { it.name + "/" + it.kind },
+        )
+        return out
+    }
+
+    private fun distance(lat: Double?, lon: Double?, p: Place): Double? {
+        if (lat == null || lon == null) return null
+        return Geo.distanceM(lat, lon, p.lat, p.lon)
+    }
+
+    private fun runFts(groups: List<List<String>>): List<Hit> {
+        if (groups.isEmpty()) return emptyList()
+        var token = ""
+        for (g in groups) {
+            for (alt in g) {
+                if (alt.length > token.length) token = alt
             }
         }
-        return best.values
-            .sortedBy { it.second }
-            .map { it.first }
-            .take(limit)
+        if (token.isEmpty()) return emptyList()
+        val columns = if (schema >= 2) {
+            "name, kind, prio, lat, lon, text, street, house, city"
+        } else {
+            "name, kind, prio, lat, lon, text, '', '', ''"
+        }
+        val sql = "SELECT " + columns + " FROM places WHERE places MATCH ? LIMIT 300"
+        val rows = ArrayList<Hit>(64)
+        try {
+            open()?.rawQuery(sql, arrayOf(token + "*"))?.use { c ->
+                while (c.moveToNext()) {
+                    val text = c.getString(5) ?: ""
+                    val words = words(text)
+                    var matchedAll = true
+                    var exact = true
+                    for (g in groups) {
+                        var prefixHit = false
+                        var exactHit = false
+                        for (w in words) {
+                            for (alt in g) {
+                                if (w.startsWith(alt)) {
+                                    prefixHit = true
+                                    if (w == alt) exactHit = true
+                                }
+                            }
+                        }
+                        if (!prefixHit) {
+                            matchedAll = false
+                            break
+                        }
+                        if (!exactHit) exact = false
+                    }
+                    if (!matchedAll) continue
+                    rows.add(
+                        Hit(
+                            Place(
+                                name = c.getString(0) ?: continue,
+                                kind = c.getString(1) ?: "",
+                                lat = c.getDouble(3),
+                                lon = c.getDouble(4),
+                                street = c.getString(6) ?: "",
+                                house = c.getString(7) ?: "",
+                                city = c.getString(8) ?: "",
+                                prio = c.getInt(2),
+                            ),
+                            exact,
+                        )
+                    )
+                }
+            }
+        } catch (_: Exception) {
+            return emptyList()
+        }
+        return rows
+    }
+
+    private fun words(text: String): List<String> {
+        val out = ArrayList<String>(8)
+        val sb = StringBuilder(16)
+        for (ch in text) {
+            if (ch.isLetterOrDigit()) {
+                sb.append(ch)
+            } else if (sb.isNotEmpty()) {
+                out.add(sb.toString())
+                sb.setLength(0)
+            }
+        }
+        if (sb.isNotEmpty()) out.add(sb.toString())
+        return out
+    }
+
+    /** One substitution from the street/metro vocabulary; runs only on empty results. */
+    private fun fuzzyFix(groups: List<List<String>>): Pair<List<List<String>>, String>? {
+        val words = vocabulary() ?: return null
+        val valid = vocabSet ?: HashSet(words)
+        var bestDistance = Int.MAX_VALUE
+        var bestIndex = -1
+        var bestWord: String? = null
+        for ((index, alts) in groups.withIndex()) {
+            val token = alts.firstOrNull() ?: continue
+            if (token.length < 4) continue
+            if (token in valid) continue
+            val cap = if (token.length < 8) 1 else 2
+            val first = token[0]
+            for (candidate in words) {
+                if (candidate.isEmpty() || candidate[0] != first) continue
+                if (Math.abs(candidate.length - token.length) > 2) continue
+                val d = QueryNorm.distance(token, candidate, cap)
+                if (d == 0 || d > cap) continue
+                if (d < bestDistance) {
+                    bestDistance = d
+                    bestIndex = index
+                    bestWord = candidate
+                }
+            }
+        }
+        val correctedWord = bestWord ?: return null
+        if (bestIndex < 0) return null
+        val correctedGroups = groups.toMutableList()
+        correctedGroups[bestIndex] = listOf(correctedWord)
+        return correctedGroups to correctedWord.replaceFirstChar { it.uppercase() }
+    }
+
+    private fun vocabulary(): List<String>? {
+        vocab?.let { return it }
+        val database = open() ?: return null
+        if (schema < 2) return null
+        val out = LinkedHashSet<String>(32_000)
+        try {
+            database.rawQuery("SELECT norm FROM streets", null).use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0) ?: continue
+                    for (w in words(name)) if (w.length >= 3) out.add(w)
+                }
+            }
+            database.rawQuery("SELECT norm FROM aliases", null).use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0) ?: continue
+                    for (w in words(name)) if (w.length >= 3) out.add(w)
+                }
+            }
+        } catch (_: Exception) {
+            return null
+        }
+        vocab = out.toList()
+        vocabSet = HashSet(out)
+        return vocab
     }
 
     fun close() {
         db?.close()
         db = null
+        vocab = null
+        vocabSet = null
     }
 }

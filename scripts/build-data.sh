@@ -12,6 +12,7 @@ OUT="${OUT:-$ROOT/data/pkg}"
 BBOX="${BBOX:-55.40,36.80,56.10,38.20}"       # min_lat,min_lon,max_lat,max_lon
 TILE_BBOX="${TILE_BBOX:-36.80,55.40,38.20,56.10}"  # w,s,e,n
 MAXZOOM="${MAXZOOM:-14}"
+PKG_VERSION="${PKG_VERSION:-5}"
 
 mkdir -p "$OUT"
 
@@ -31,9 +32,10 @@ echo "== metro overlay"
 cargo run --release --manifest-path "$ROOT/Cargo.toml" -p peleng-transit -- \
   --pbf "$PBF" --out "$OUT/metro.geojson"
 
-python3 - "$OUT" <<'PY'
+python3 - "$OUT" "$PKG_VERSION" <<'PY'
 import hashlib, json, os, sys, time
 out = sys.argv[1]
+version = int(sys.argv[2])
 files = {}
 for name in ("moscow.pmtiles", "places.db", "walk.bin", "metro.geojson"):
     p = os.path.join(out, name)
@@ -44,7 +46,7 @@ for name in ("moscow.pmtiles", "places.db", "walk.bin", "metro.geojson"):
     files[name] = {"bytes": os.path.getsize(p), "sha256": h.hexdigest()}
 manifest = {
     "package": "moscow",
-    "version": 3,
+    "version": version,
     "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     "bbox": [55.40, 36.80, 56.10, 38.20],
     "data": "OpenStreetMap, ODbL 1.0",
