@@ -290,7 +290,15 @@ impl TrustEngine {
         self.accepts_total = self.accepts_total.saturating_add(1);
         self.last_good_ms = fix.t_ms;
         self.candidate = None;
-        self.state = if fix.cn0_db_hz < self.cfg.min_cn0_db_hz {
+        // Hysteresis: enter Degraded below the floor, leave it only with a
+        // margin, otherwise a walking signal around the threshold makes the
+        // status flap every second.
+        let cn0_floor = if self.state == TrustState::Degraded {
+            self.cfg.min_cn0_db_hz + 3.0
+        } else {
+            self.cfg.min_cn0_db_hz
+        };
+        self.state = if fix.cn0_db_hz < cn0_floor {
             TrustState::Degraded
         } else if self.accepts_total < self.cfg.bootstrap_fixes {
             TrustState::Degraded
@@ -496,6 +504,22 @@ mod tests {
         assert_eq!(out.reason, Some(RejectReason::Mock));
         assert_eq!(out.state, TrustState::Lost);
         assert!(out.position.is_none());
+    }
+
+    #[test]
+    fn degraded_state_has_hysteresis() {
+        let mut engine = TrustEngine::new(GateConfig::default());
+        let mut t = 0;
+        for _ in 0..3 {
+            t += 1_000;
+            engine.update(fix(t, 55.75, 37.62, 30.0));
+        }
+        let weak = engine.update(fix(t + 1_000, 55.75, 37.62, 23.0));
+        assert_eq!(weak.state, TrustState::Degraded);
+        let slightly_better = engine.update(fix(t + 2_000, 55.75, 37.62, 27.0));
+        assert_eq!(slightly_better.state, TrustState::Degraded);
+        let recovered = engine.update(fix(t + 3_000, 55.75, 37.62, 28.5));
+        assert_eq!(recovered.state, TrustState::Trusted);
     }
 
     #[test]

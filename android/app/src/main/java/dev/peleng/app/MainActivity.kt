@@ -1047,7 +1047,10 @@ private fun PelengScreen(
                     val sats = if (snap.sats > 0) "GPS " + snap.sats + " · " else ""
                     BasicText(
                         sats + String.format("%.5f, %.5f", lat, lon) + acc,
-                        style = MonoSmall.copy(fontSize = 9.sp)
+                        style = MonoSmall.copy(fontSize = 9.sp),
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
             }
