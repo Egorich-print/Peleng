@@ -9,6 +9,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.os.Handler
 import android.os.Looper
 import android.widget.Toast
@@ -106,6 +107,7 @@ class MainActivity : ComponentActivity() {
     private var mapState by mutableStateOf<MapLibreMap?>(null)
     private var styleReady by mutableStateOf(false)
     private var follow by mutableStateOf(true)
+    private var recenterTick by mutableStateOf(0)
     private var route by mutableStateOf<RouteOption?>(null)
     private var routes by mutableStateOf<List<RouteOption>>(emptyList())
     private var avoidStairs by mutableStateOf(false)
@@ -124,27 +126,30 @@ class MainActivity : ComponentActivity() {
     private var previewLm: LocationManager? = null
     private var previewCn0 = 32.0
     private var previewRegistered = false
-    private var centeredOnFix = false
 
     private val previewGnss = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(status: GnssStatus) {
-            val values = ArrayList<Double>(status.satelliteCount)
-            for (i in 0 until status.satelliteCount) {
-                if (status.usedInFix(i)) values.add(status.getCn0DbHz(i).toDouble())
-            }
-            if (values.isNotEmpty()) {
-                values.sort()
-                previewCn0 = values[values.size / 2]
-            }
+            val usedValues = ArrayList<Double>(status.satelliteCount)
+            val allValues = ArrayList<Double>(status.satelliteCount)
             var used = 0
             for (i in 0 until status.satelliteCount) {
-                if (status.usedInFix(i)) used++
+                val cn0 = status.getCn0DbHz(i).toDouble()
+                allValues.add(cn0)
+                if (status.usedInFix(i)) {
+                    used++
+                    usedValues.add(cn0)
+                }
+            }
+            if (usedValues.isNotEmpty()) {
+                usedValues.sort()
+                previewCn0 = usedValues[usedValues.size / 2]
             }
             NavState.quality(used)
             PelengLog.log(
                 "GNSS",
                 "sats=" + status.satelliteCount + " used=" + used +
-                    " cn0=" + String.format(java.util.Locale.US, "%.1f", previewCn0),
+                    " cn0_used=" + PelengLog.median(usedValues) +
+                    " cn0_all=" + PelengLog.median(allValues),
             )
         }
     }
@@ -189,6 +194,7 @@ class MainActivity : ComponentActivity() {
         override fun onProviderDisabled(provider: String) {}
     }
     private var initialQuery by mutableStateOf("")
+    private var sensorsOn = false
 
     private val fineLocationGranted: Boolean
         get() = ContextCompat.checkSelfPermission(
@@ -277,6 +283,7 @@ class MainActivity : ComponentActivity() {
                 hasLocation = hasLocation,
                 needsPrecise = coarseLocationGranted && !fineLocationGranted,
                 follow = follow,
+                recenterTick = recenterTick,
                 map = mapState,
                 styleReady = styleReady,
                 mapView = mapView,
@@ -331,7 +338,10 @@ class MainActivity : ComponentActivity() {
                         if (!NavState.flow.value.active) startPreview()
                     }, 1500)
                 },
-                onRecenter = { follow = true },
+                onRecenter = {
+                    follow = true
+                    recenterTick++
+                },
                 onClearRoute = {
                     route = null
                     routes = emptyList()
@@ -361,7 +371,13 @@ class MainActivity : ComponentActivity() {
                         message = "DEBUG: НЕ НАЙДЕНО"
                     }
                 }
-            }, 2500)
+            }, 6000)
+        }
+
+        if (intent?.getBooleanExtra("stopNav", false) == true) {
+            intent?.removeExtra("stopNav")
+            PelengLog.log("NAV", "stop requested by intent")
+            window.decorView.postDelayed({ NavigationService.stop(this@MainActivity) }, 1500)
         }
 
         if (intent?.getBooleanExtra("exportLogs", false) == true) {
@@ -394,14 +410,20 @@ class MainActivity : ComponentActivity() {
         mapView.onResume()
         hasLocation = fineLocationGranted
         PelengLog.log("APP", "onResume fine=" + fineLocationGranted)
-        SensorRecorder.start(this)
+        if (!NavigationService.isRunning) {
+            SensorRecorder.start(this)
+            sensorsOn = true
+        }
         if (fineLocationGranted && !NavState.flow.value.active) startPreview()
     }
 
     override fun onPause() {
         PelengLog.log("APP", "onPause")
         stopPreview()
-        SensorRecorder.stop()
+        if (sensorsOn) {
+            SensorRecorder.stop()
+            sensorsOn = false
+        }
         mapView.onPause()
         super.onPause()
     }
@@ -437,7 +459,11 @@ class MainActivity : ComponentActivity() {
 
     private fun importZip(uri: Uri) {
         if (installing) return
-        PelengLog.log("PKG", "import uri=" + uri)
+        val display = runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()
+        PelengLog.log("PKG", "import file=" + (display ?: "?") + " uri=" + uri)
         installing = true
         installProgress = 0f
         installStage = "ПОДГОТОВКА"
@@ -500,7 +526,6 @@ class MainActivity : ComponentActivity() {
 
     private fun select(place: Place) {
         PelengLog.log("SELECT", place.name + " " + place.kind + " " + place.lat + "," + place.lon)
-        centeredOnFix = true
         val s = NavState.flow.value
         routeOrigin = if (s.lat != null && s.lon != null) {
             s.lat to s.lon
@@ -518,7 +543,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startPreview() {
-        if (previewRegistered || NavState.flow.value.active) return
+        if (previewRegistered || NavState.flow.value.active || NavigationService.isRunning) return
         PelengLog.log("GPS", "preview start")
         if (!fineLocationGranted) return
         if (previewEngine == 0L) previewEngine = TrustBridge.create()
@@ -579,16 +604,19 @@ class MainActivity : ComponentActivity() {
     private fun buildRoutes(place: Place, keepSelection: Boolean = false) {
         if (busy) return
         busy = true
-        PelengLog.log(
-            "ROUTE",
-            "start " + place.name + " avoidStairs=" + avoidStairs +
-                " from=" + (NavState.flow.value.lat ?: routeOrigin?.first) +
-                "," + (NavState.flow.value.lon ?: routeOrigin?.second),
-        )
+        PelengLog.log("ROUTE", "start " + place.name + " avoidStairs=" + avoidStairs)
         message = null
         val snap = NavState.flow.value
-        val startLat = snap.lat ?: routeOrigin?.first ?: 55.7539
-        val startLon = snap.lon ?: routeOrigin?.second ?: 37.6208
+        val fromFix = snap.lat != null && snap.lon != null
+        val fallback = routeOrigin
+            ?: mapState?.cameraPosition?.target?.let { it.latitude to it.longitude }
+            ?: (55.7539 to 37.6208)
+        val startLat = snap.lat ?: fallback.first
+        val startLon = snap.lon ?: fallback.second
+        PelengLog.log(
+            "ROUTE",
+            "origin=" + (if (fromFix) "fix" else "map") + " from=" + startLat + "," + startLon,
+        )
         val stairs = avoidStairs
         lifecycleScope.launch {
             var missing = false
@@ -657,6 +685,9 @@ class MainActivity : ComponentActivity() {
             if (stairs && options.none { it.stairsM == 0.0 }) {
                 message = "ОБХОДА БЕЗ ЛЕСТНИЦ НЕТ"
             }
+            if (!fromFix) {
+                message = "НЕТ GPS · МАРШРУТ ОТ ЦЕНТРА КАРТЫ"
+            }
             PelengLog.log(
                 "ROUTE",
                 "avoidStairs=" + stairs + " routes=" +
@@ -707,6 +738,7 @@ private fun PelengScreen(
     hasLocation: Boolean,
     needsPrecise: Boolean,
     follow: Boolean,
+    recenterTick: Int,
     map: MapLibreMap?,
     styleReady: Boolean,
     mapView: MapView,
@@ -755,19 +787,38 @@ private fun PelengScreen(
         searching = false
     }
 
-    LaunchedEffect(styleReady, map, snap.lat, snap.lon, snap.state, follow, snap.active) {
+    var autoCentered by remember { mutableStateOf(false) }
+    var handledRecenter by remember { mutableStateOf(0) }
+    LaunchedEffect(
+        styleReady, map, snap.lat, snap.lon, snap.state, follow, snap.active, recenterTick,
+    ) {
         val m = map ?: return@LaunchedEffect
         if (!styleReady) return@LaunchedEffect
         val lat = snap.lat ?: return@LaunchedEffect
         val lon = snap.lon ?: return@LaunchedEffect
         PelengMap.updateSelf(m, lat, lon, hex(trust.color))
-        if (follow && snap.active) {
+        if (!follow) return@LaunchedEffect
+        val wantsRecenter = recenterTick != handledRecenter
+        if (wantsRecenter) handledRecenter = recenterTick
+        if (wantsRecenter || !autoCentered) {
+            m.animateCamera(
+                CameraUpdateFactory.newCameraPosition(
+                    CameraPosition.Builder()
+                        .target(LatLng(lat, lon))
+                        .zoom(16.5)
+                        .tilt(45.0)
+                        .build()
+                ),
+                500,
+            )
+            autoCentered = true
+            PelengLog.log("GPS", "camera centered on fix")
+        } else if (snap.active) {
             m.cameraPosition = CameraPosition.Builder(m.cameraPosition)
                 .target(LatLng(lat, lon))
                 .tilt(45.0)
                 .zoom(16.5)
                 .build()
-            android.util.Log.i("Peleng", "camera tilt=${m.cameraPosition.tilt} zoom=${m.cameraPosition.zoom}")
         }
     }
 

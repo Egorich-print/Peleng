@@ -22,8 +22,8 @@ android {
         applicationId = "dev.peleng.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 10
-        versionName = (project.findProperty("versionName") as String?) ?: "0.6.1"
+        versionCode = (project.findProperty("versionCode") as String?)?.toInt() ?: 11
+        versionName = (project.findProperty("versionName") as String?) ?: "0.6.2"
         ndk {
             abiFilters += listOf("arm64-v8a")
         }

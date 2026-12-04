@@ -803,11 +803,19 @@ fn is_hard_surface(surface: Option<&str>) -> bool {
 
 /// Canonical house number: "14 к. 2" -> ("14 к 2", "14к2", "14 к 2").
 fn canonical_house(raw: &str) -> (String, String, String) {
-    let cleaned = raw
-        .replace('.', " ")
-        .replace(',', " ")
-        .replace('ё', "е")
-        .replace('Ё', "Е");
+    // OSM mixes Latin c/k with Cyrillic с/к in house numbers ("58/3c5");
+    // fold the homoglyphs so a Cyrillic query finds the record.
+    let cleaned: String = raw
+        .chars()
+        .map(|ch| match ch {
+            '.' | ',' => ' ',
+            'ё' => 'е',
+            'Ё' => 'Е',
+            'c' | 'C' => 'с',
+            'k' | 'K' => 'к',
+            other => other,
+        })
+        .collect();
     let tokens: Vec<String> = cleaned
         .split_whitespace()
         .map(|t| t.to_string())
@@ -1235,6 +1243,8 @@ mod tests {
         assert_eq!(canonical_house("21/1").1, "21/1");
         assert_eq!(canonical_house("д. 5").1, "5");
         assert_eq!(canonical_house("14 к 2").0, "14 к2");
+        assert_eq!(canonical_house("58/3c5").1, "58/3с5");
+        assert_eq!(canonical_house("14 k 2").1, "14к2");
     }
 
     #[test]

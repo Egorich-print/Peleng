@@ -32,9 +32,20 @@ class NavigationService : Service(), LocationListener {
         const val ACTION_START = "dev.peleng.app.nav.START"
         const val ACTION_STOP = "dev.peleng.app.nav.STOP"
 
+        /** Set synchronously so the activity does not subscribe twice to GNSS. */
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
         fun start(ctx: Context) {
+            isRunning = true
             val i = Intent(ctx, NavigationService::class.java).setAction(ACTION_START)
-            ContextCompat.startForegroundService(ctx, i)
+            try {
+                ContextCompat.startForegroundService(ctx, i)
+            } catch (e: Exception) {
+                isRunning = false
+                throw e
+            }
         }
 
         fun stop(ctx: Context) {
@@ -47,29 +58,40 @@ class NavigationService : Service(), LocationListener {
     private lateinit var lm: LocationManager
     private val handler = Handler(Looper.getMainLooper())
     private var cn0 = 32.0
+    private var cn0Text = "NA"
+    private var allSats = 0
+    private var usedSats = 0
     private var lastLocation: Location? = null
     private var running = false
     private var lastState = -1
+    private var lastBeat = 0L
 
     private val gnss = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(status: GnssStatus) {
-            val values = ArrayList<Double>(status.satelliteCount)
-            for (i in 0 until status.satelliteCount) {
-                if (status.usedInFix(i)) values.add(status.getCn0DbHz(i).toDouble())
-            }
-            if (values.isNotEmpty()) {
-                values.sort()
-                cn0 = values[values.size / 2]
-            }
+            val usedValues = ArrayList<Double>(status.satelliteCount)
+            val allValues = ArrayList<Double>(status.satelliteCount)
             var used = 0
             for (i in 0 until status.satelliteCount) {
-                if (status.usedInFix(i)) used++
+                val value = status.getCn0DbHz(i).toDouble()
+                allValues.add(value)
+                if (status.usedInFix(i)) {
+                    used++
+                    usedValues.add(value)
+                }
             }
+            if (usedValues.isNotEmpty()) {
+                usedValues.sort()
+                cn0 = usedValues[usedValues.size / 2]
+            }
+            cn0Text = PelengLog.median(usedValues)
+            allSats = status.satelliteCount
+            usedSats = used
             NavState.quality(used)
             PelengLog.log(
                 "GNSS",
                 "sats=" + status.satelliteCount + " used=" + used +
-                    " cn0=" + String.format(java.util.Locale.US, "%.1f", cn0),
+                    " cn0_used=" + cn0Text +
+                    " cn0_all=" + PelengLog.median(allValues),
             )
         }
     }
@@ -111,6 +133,7 @@ class NavigationService : Service(), LocationListener {
             return
         }
         running = true
+        isRunning = true
         PelengLog.log("NAV", "foreground start")
         SensorRecorder.start(this)
         NavState.active(true)
@@ -142,9 +165,10 @@ class NavigationService : Service(), LocationListener {
     }
 
     private fun stopNavigation() {
-        PelengLog.log("NAV", "foreground stop")
+        if (running) PelengLog.log("NAV", "foreground stop")
         SensorRecorder.stop()
         running = false
+        isRunning = false
         handler.removeCallbacks(ticker)
         try {
             lm.removeUpdates(this)
@@ -171,6 +195,14 @@ class NavigationService : Service(), LocationListener {
         if (state != lastState) {
             PelengLog.log("TICK", "state=" + state + " accepted=" + accepted + " reason=" + reason + " lat=" + lat + " lon=" + lon)
             lastState = state
+        }
+        if (now - lastBeat >= 10_000) {
+            lastBeat = now
+            PelengLog.log(
+                "TICK",
+                "beat state=" + state + " sats=" + allSats + " used=" + usedSats +
+                    " cn0_used=" + cn0Text + " lat=" + lat + " lon=" + lon,
+            )
         }
         publish(packed)
     }
@@ -224,7 +256,7 @@ class NavigationService : Service(), LocationListener {
         PelengLog.log(
             "FIX",
             "t=" + t + " lat=" + location.latitude + " lon=" + location.longitude +
-                " acc=" + location.accuracy + " mock=" + mock + " cn0=" + cn0 +
+                " acc=" + location.accuracy + " mock=" + mock + " cn0_used=" + cn0Text +
                 " speed=" + location.speed + " bearing=" + location.bearing +
                 " gate=" + state + " accepted=" + accepted + " reason=" + reason,
         )

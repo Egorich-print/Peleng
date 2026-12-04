@@ -18,6 +18,7 @@ import java.util.Locale
 object SensorRecorder : SensorEventListener {
     private var sm: SensorManager? = null
     private var refs = 0
+    private val counts = HashMap<Int, Int>()
 
     @Synchronized
     fun start(ctx: Context) {
@@ -57,9 +58,13 @@ object SensorRecorder : SensorEventListener {
         if (refs > 0) return
         sm?.unregisterListener(this)
         sm = null
+        val summary = counts.entries.joinToString(" ") { (type, n) -> nameOf(type) + "=" + n }
+        PelengLog.log("SENSORS", "SUMMARY " + summary)
+        counts.clear()
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+        counts[event.sensor.type] = (counts[event.sensor.type] ?: 0) + 1
         val t = SystemClock.elapsedRealtime()
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> PelengLog.sensor("ACC t=" + t + " " + fmt(event.values))
@@ -73,6 +78,16 @@ object SensorRecorder : SensorEventListener {
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun nameOf(type: Int): String = when (type) {
+        Sensor.TYPE_ACCELEROMETER -> "ACC"
+        Sensor.TYPE_GYROSCOPE -> "GYR"
+        Sensor.TYPE_ROTATION_VECTOR -> "ROT"
+        Sensor.TYPE_PRESSURE -> "PRS"
+        Sensor.TYPE_STEP_DETECTOR -> "STEP"
+        Sensor.TYPE_STEP_COUNTER -> "STEPS"
+        else -> type.toString()
+    }
 
     private fun fmt(values: FloatArray): String =
         values.joinToString(",") { String.format(Locale.US, "%.4f", it) }

@@ -76,6 +76,12 @@ object PelengLog {
         }
     }
 
+    fun median(values: List<Double>): String {
+        if (values.isEmpty()) return "NA"
+        val sorted = values.sorted()
+        return String.format(Locale.US, "%.1f", sorted[sorted.size / 2])
+    }
+
     /** Writes a ZIP with both logs and device/package details. */
     @Synchronized
     fun export(ctx: Context): Result<File> {

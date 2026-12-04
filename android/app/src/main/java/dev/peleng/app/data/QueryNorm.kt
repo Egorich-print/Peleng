@@ -51,7 +51,13 @@ object QueryNorm {
 
     /** "14 к 2" / "14 корп. 2" -> "14к2"; "32/1 с1" -> "32/1с1". */
     fun canonicalHouse(raw: String): String {
-        var s = raw.lowercase().replace('ё', 'е').replace(".", " ")
+        // Fold Latin c/k only inside tokens that look like house numbers.
+        val folded = raw.lowercase().replace('ё', 'е')
+            .split(Regex("\\s+"))
+            .joinToString(" ") { token ->
+                if (token.any { it.isDigit() }) token.replace('c', 'с').replace('k', 'к') else token
+            }
+        var s = folded.replace(".", " ")
         s = HOUSE_KORPUS.replace(s) { m -> m.groupValues[1] + "к" + m.groupValues[2] }
         s = HOUSE_STROENIE.replace(s) { m -> m.groupValues[1] + "с" + m.groupValues[2] }
         return s.replace(SPACES, " ").trim()

@@ -3,6 +3,7 @@ package dev.peleng.app.data
 
 import android.content.Context
 import android.net.Uri
+import dev.peleng.app.log.PelengLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -61,11 +62,13 @@ object PackageInstaller {
         if (!tmp.mkdirs()) return Result.failure(IllegalStateException("не удалось создать " + tmp))
 
         var seen = 0
+        val names = ArrayList<String>(6)
         try {
             ZipInputStream(input.buffered(1 shl 20)).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     val base = entry.name.substringAfterLast('/')
+                    if (!entry.isDirectory && names.size < 6) names.add(base)
                     if (!entry.isDirectory && base in ALL) {
                         FileOutputStream(File(tmp, base)).use { out ->
                             zip.copyTo(out, 1 shl 20)
@@ -78,7 +81,12 @@ object PackageInstaller {
             }
             for (name in REQUIRED) {
                 if (!File(tmp, name).isFile) {
-                    throw IllegalArgumentException("в zip нет " + name)
+                    val message = if (name == "manifest.json") {
+                        "В ZIP НЕТ manifest.json — ЭТО НЕ ПАКЕТ ПЕЛЕНГА"
+                    } else {
+                        "в zip нет " + name
+                    }
+                    throw IllegalArgumentException(message)
                 }
             }
 
@@ -129,6 +137,10 @@ object PackageInstaller {
             } ?: ""
             return Result.success(Info(manifest.optString("package", "package"), bbox, total))
         } catch (e: Exception) {
+            PelengLog.log(
+                "PKG",
+                "zip entries=" + names.joinToString(",") + " err=" + (e.message ?: e.toString()),
+            )
             tmp.deleteRecursively()
             return Result.failure(e)
         }

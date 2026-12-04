@@ -13,6 +13,8 @@ class QueryNormTest {
         assertEquals("14к2", QueryNorm.canonicalHouse("14 корп. 2"))
         assertEquals("27к1", QueryNorm.canonicalHouse("27 к. 1"))
         assertEquals("21/1", QueryNorm.canonicalHouse("21/1"))
+        assertEquals("58/3с5", QueryNorm.canonicalHouse("58/3c5"))
+        assertEquals("14к2", QueryNorm.canonicalHouse("14 k2"))
     }
 
     @Test
