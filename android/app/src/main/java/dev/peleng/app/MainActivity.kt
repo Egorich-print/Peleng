@@ -670,6 +670,11 @@ class MainActivity : ComponentActivity() {
         message = null
         val snap = NavState.flow.value
         val fromFix = snap.lat != null && snap.lon != null
+        val originKind = when {
+            fromFix -> "fix"
+            fallbackLat != null -> "last"
+            else -> "map"
+        }
         val fallback = routeOrigin
             ?: mapState?.cameraPosition?.target?.let { it.latitude to it.longitude }
             ?: (55.7539 to 37.6208)
@@ -677,7 +682,7 @@ class MainActivity : ComponentActivity() {
         val startLon = snap.lon ?: fallback.second
         PelengLog.log(
             "ROUTE",
-            "origin=" + (if (fromFix) "fix" else "map") + " from=" + startLat + "," + startLon,
+            "origin=" + originKind + " from=" + startLat + "," + startLon,
         )
         val stairs = avoidStairs
         lifecycleScope.launch {
@@ -685,6 +690,7 @@ class MainActivity : ComponentActivity() {
             var outside = false
             var oldPackage = false
             val options = withContext(Dispatchers.Default) {
+                try {
                 val h = graph()
                 if (h == 0L) {
                     missing = true
@@ -702,10 +708,24 @@ class MainActivity : ComponentActivity() {
                     } else {
                         val out = ArrayList<RouteOption>(3)
                         for (profile in 0..2) {
-                            val arr = RouteBridge.route2(
+                            val started = System.nanoTime()
+                            var arr = RouteBridge.route2(
                                 h, startLat, startLon, place.lat, place.lon, profile, stairs,
-                            ) ?: continue
-                            if (arr.size < 7) continue
+                            )
+                            var fellBack = false
+                            if (arr == null && stairs) {
+                                arr = RouteBridge.route2(
+                                    h, startLat, startLon, place.lat, place.lon, profile, false,
+                                )
+                                fellBack = arr != null
+                            }
+                            val ms = (System.nanoTime() - started) / 1_000_000
+                            PelengLog.log(
+                                "ROUTE",
+                                "profile=" + profile + " ms=" + ms + " stairs=" + stairs +
+                                    " fallback=" + fellBack + " len=" + (arr?.getOrNull(0) ?: -1.0),
+                            )
+                            if (arr == null || arr.size < 7) continue
                             val pts = ArrayList<Pair<Double, Double>>((arr.size - 5) / 2)
                             var i = 5
                             while (i + 1 < arr.size) {
@@ -727,6 +747,10 @@ class MainActivity : ComponentActivity() {
                         dedupe(out)
                     }
                 }
+                } catch (t: Throwable) {
+                    PelengLog.log("ROUTE", "failed: " + t)
+                    emptyList()
+                }
             }
             busy = false
             if (missing) {
@@ -744,11 +768,15 @@ class MainActivity : ComponentActivity() {
                 message = "ПЕШЕХОДНЫЙ МАРШРУТ НЕ НАЙДЕН"
                 return@launch
             }
-            if (stairs && options.none { it.stairsM == 0.0 }) {
-                message = "ОБХОДА БЕЗ ЛЕСТНИЦ НЕТ"
-            }
             if (!fromFix) {
-                message = "НЕТ GPS · МАРШРУТ ОТ ЦЕНТРА КАРТЫ"
+                message = if (originKind == "last" && fallbackAgeMin != null) {
+                    "НЕТ GPS · МАРШРУТ ОТ ПОСЛЕДНЕЙ ПОЗИЦИИ: " + ageLabel(fallbackAgeMin!!)
+                } else {
+                    "НЕТ GPS · МАРШРУТ ОТ ЦЕНТРА КАРТЫ"
+                }
+            }
+            if (stairs && options.none { it.stairsM == 0.0 }) {
+                message = "ОБХОДА БЕЗ ЛЕСТНИЦ НЕТ · МАРШРУТ С ЛЕСТНИЦАМИ"
             }
             PelengLog.log(
                 "ROUTE",

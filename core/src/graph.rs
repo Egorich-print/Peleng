@@ -11,6 +11,8 @@ use std::collections::BinaryHeap;
 const MAGIC_V2: &[u8; 8] = b"PLGR0002";
 const MAGIC_V1: &[u8; 8] = b"PLGR0001";
 const EARTH_R_M: f64 = 6_371_008.8;
+/// Hard bound on A* pops: an unreachable goal must not scan the whole graph.
+const MAX_POPS: usize = 2_000_000;
 
 /// Edge flag bits, written by tools/peleng-data.
 pub const F_STAIRS: u8 = 1 << 0;
@@ -275,7 +277,12 @@ impl Graph {
         });
 
         let mut found = false;
+        let mut pops = 0usize;
         while let Some(QState { f: _, node }) = heap.pop() {
+            pops += 1;
+            if pops > MAX_POPS {
+                return None;
+            }
             let u = node as usize;
             if closed[u] {
                 continue;
