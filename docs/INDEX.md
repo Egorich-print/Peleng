@@ -27,6 +27,7 @@
 | `research/10-search-and-addresses.md` | Поиск, адреса и своя база из OSM | перед работой над поиском |
 | `research/11-route-profiles.md` | Три критерия маршрута, лестницы, альтернативы | перед работой над роутером |
 | `research/12-diagnostics.md` | Логи, теги, экспорт, чтение полевого трека | перед полевым прогоном |
+| `research/13-mesh-navigation.md` | Меш-навигация: MeshCore, Meshtastic, Reticulum | перед 0.8 |
 
 ## design/
 
@@ -48,6 +49,7 @@
 | `adr/ADR-007-license.md` | Лицензия: AGPL-3.0-only |
 | `adr/ADR-008-search-address-db.md` | Поиск и своя адресная база |
 | `adr/ADR-009-route-criteria.md` | Три критерия пешеходного маршрута |
+| `adr/ADR-010-mesh-companion.md` | Меш-нода: только приём, MeshCore первым |
 
 ## history/
 

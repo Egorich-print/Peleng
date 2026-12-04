@@ -1,5 +1,38 @@
 # STATUS — Peleng
 
+## 2026-12-04 — ADR-010 Proposed: меш-нода только на приём, MeshCore первым
+
+**Решение (ожидает принятия)**
+
+- «Colorado Mesh» — сообщество вокруг Meshtastic/MeshCore/Reticulum, не прошивка;
+  кастомная прошивка для приёма не нужна, на одном SX1262 — один стек.
+- Приоритет по замечанию владельца: **MeshCore** (в Москве работает лучше),
+  затем Meshtastic, Reticulum последним.
+- Peleng только принимает: в коде не будет операции отправки позиции/телеметрии;
+  локальные BLE-запросы — не радиопередача.
+- Нода вещает сама: MeshCore advert'ы с `ADV_LATLON_MASK 0x10`, Meshtastic —
+  broadcast 15 мин по умолчанию. Peleng это не контролирует и предупреждает.
+- Нода владельца ~850 МГц: на BLE не влияет, но для московской сети регион/канал
+  должны совпадать; иначе нода никого не слышит.
+
+**Проверено по исходникам**
+
+- MeshCore (MIT): BLE NUS 6E400001, RX 6E400002, TX 6E400003;
+  `CMD_APP_START` (1), `CMD_GET_CONTACTS` (4), `RESP_CONTACT` (3) с
+  `gps_lat/gps_lon`; advert с координатами.
+- Meshtastic: protobuf `ToRadio/FromRadio`, позиции broadcast 15 мин.
+- mesh-client — GPL-3.0, только референс; Reticulum — NOASSERTION, код не трогать.
+
+**Документы**
+
+- `docs/adr/ADR-010-mesh-companion.md` (Proposed).
+- `docs/research/13-mesh-navigation.md` — план 0.8 (MeshCore), 0.9 (Meshtastic).
+
+**Кода нет**
+
+- BLE-разрешений, MeshBridge и слоя узлов в приложении пока нет; 0.7.0 — текущая
+  сборка.
+
 ## 2026-12-04 — 0.7.0: станции в поиске и планировщик метро
 
 **Поиск станции**
