@@ -35,8 +35,9 @@
 
 ## Артефакт
 
-- dist/peleng-0.7.2-arm64-v8a.apk — 21 947 855 Б,
-  SHA-256 951ea9a55a983e73731e97601c01dcd993b9a8a1f608eeb870bd43131ff9efc5
+- dist/peleng-0.7.2-arm64-v8a.apk — 21 947 893 Б,
+  SHA-256 120ce5cefa2d89a2dc981b244b5fc79ebf5b3712fc2c7ed53e7a67e0456a38cc
+  (пересобран после cargo ndk: .so внутри APK совпадает с jniLibs)
 - Установка не выполнена: телефон не подключён.
 
 ## Не проверено
