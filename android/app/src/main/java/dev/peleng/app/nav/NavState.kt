@@ -12,6 +12,7 @@ data class NavSnapshot(
     val lon: Double? = null,
     val accuracyM: Float = 0f,
     val sats: Int = 0,
+    val satsAll: Int = 0,
     val destinationName: String? = null,
     val destLat: Double? = null,
     val destLon: Double? = null,
@@ -36,8 +37,8 @@ object NavState {
         }
     }
 
-    fun quality(sats: Int) {
-        flow.update { it.copy(sats = sats) }
+    fun quality(sats: Int, all: Int = sats) {
+        flow.update { it.copy(sats = sats, satsAll = all) }
     }
 
     fun destination(name: String?, lat: Double?, lon: Double?, lengthM: Double?) {

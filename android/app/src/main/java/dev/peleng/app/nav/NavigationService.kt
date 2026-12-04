@@ -17,6 +17,7 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import dev.peleng.app.core.TrustBridge
+import dev.peleng.app.data.LastFixStore
 import dev.peleng.app.log.PelengLog
 import dev.peleng.app.log.SensorRecorder
 
@@ -86,7 +87,7 @@ class NavigationService : Service(), LocationListener {
             cn0Text = PelengLog.median(usedValues)
             allSats = status.satelliteCount
             usedSats = used
-            NavState.quality(used)
+            NavState.quality(used, status.satelliteCount)
             PelengLog.log(
                 "GNSS",
                 "sats=" + status.satelliteCount + " used=" + used +
@@ -253,6 +254,9 @@ class NavigationService : Service(), LocationListener {
         val lat = TrustBridge.lat(engine).takeUnless { it.isNaN() }
         val lon = TrustBridge.lon(engine).takeUnless { it.isNaN() }
         NavState.engine(state, accepted == 1, reason, lat, lon, location.accuracy)
+        if (accepted == 1 && lat != null && lon != null) {
+            LastFixStore.save(this, lat, lon)
+        }
         PelengLog.log(
             "FIX",
             "t=" + t + " lat=" + location.latitude + " lon=" + location.longitude +

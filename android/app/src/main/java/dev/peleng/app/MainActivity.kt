@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import android.view.Gravity
 import androidx.activity.ComponentActivity
@@ -63,6 +64,7 @@ import dev.peleng.app.core.RouteBridge
 import dev.peleng.app.core.TrustBridge
 import dev.peleng.app.data.PackageInstaller
 import dev.peleng.app.data.PackageStore
+import dev.peleng.app.data.LastFixStore
 import dev.peleng.app.data.Place
 import dev.peleng.app.data.SearchDb
 import dev.peleng.app.data.SearchResult
@@ -144,7 +146,7 @@ class MainActivity : ComponentActivity() {
                 usedValues.sort()
                 previewCn0 = usedValues[usedValues.size / 2]
             }
-            NavState.quality(used)
+            NavState.quality(used, status.satelliteCount)
             PelengLog.log(
                 "GNSS",
                 "sats=" + status.satelliteCount + " used=" + used +
@@ -179,6 +181,12 @@ class MainActivity : ComponentActivity() {
             val lat = TrustBridge.lat(previewEngine).takeUnless { it.isNaN() }
             val lon = TrustBridge.lon(previewEngine).takeUnless { it.isNaN() }
             NavState.engine(state, accepted == 1, reason, lat, lon, location.accuracy)
+            if (accepted == 1 && lat != null && lon != null) {
+                LastFixStore.save(this@MainActivity, lat, lon)
+                fallbackLat = null
+                fallbackLon = null
+                fallbackAgeMin = null
+            }
             PelengLog.log(
                 "FIX",
                 "t=" + t + " lat=" + location.latitude + " lon=" + location.longitude +
@@ -195,6 +203,9 @@ class MainActivity : ComponentActivity() {
     }
     private var initialQuery by mutableStateOf("")
     private var sensorsOn = false
+    private var fallbackLat by mutableStateOf<Double?>(null)
+    private var fallbackLon by mutableStateOf<Double?>(null)
+    private var fallbackAgeMin by mutableStateOf<Int?>(null)
 
     private val fineLocationGranted: Boolean
         get() = ContextCompat.checkSelfPermission(
@@ -264,7 +275,10 @@ class MainActivity : ComponentActivity() {
                 ActivityResultContracts.RequestMultiplePermissions()
             ) { result ->
                 hasLocation = result[Manifest.permission.ACCESS_FINE_LOCATION] == true
-                if (hasLocation) startPreview()
+                if (hasLocation) {
+                    startPreview()
+                    loadFallback()
+                }
             }
             val zipPicker = rememberLauncherForActivityResult(
                 ActivityResultContracts.OpenDocument()
@@ -282,6 +296,9 @@ class MainActivity : ComponentActivity() {
                 packageReady = PackageStore.isInstalled(ctx),
                 hasLocation = hasLocation,
                 needsPrecise = coarseLocationGranted && !fineLocationGranted,
+                fallbackLat = fallbackLat,
+                fallbackLon = fallbackLon,
+                fallbackAgeMin = fallbackAgeMin,
                 follow = follow,
                 recenterTick = recenterTick,
                 map = mapState,
@@ -410,6 +427,7 @@ class MainActivity : ComponentActivity() {
         mapView.onResume()
         hasLocation = fineLocationGranted
         PelengLog.log("APP", "onResume fine=" + fineLocationGranted)
+        loadFallback()
         if (!NavigationService.isRunning) {
             SensorRecorder.start(this)
             sensorsOn = true
@@ -542,6 +560,35 @@ class MainActivity : ComponentActivity() {
         m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(place.lat, place.lon), 16.5), 400)
     }
 
+    private fun loadFallback() {
+        if (NavState.flow.value.lat != null || fallbackLat != null) return
+        val saved = LastFixStore.load(this)
+        if (saved != null) {
+            fallbackLat = saved.lat
+            fallbackLon = saved.lon
+            fallbackAgeMin = saved.ageMin
+            PelengLog.log(
+                "GPS",
+                "fallback saved age=" + saved.ageMin + "m lat=" + saved.lat + " lon=" + saved.lon,
+            )
+            return
+        }
+        try {
+            val lm = getSystemService(LocationManager::class.java) ?: return
+            val loc = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) ?: return
+            val ageMin = ((SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 60_000_000_000L).toInt()
+            if (ageMin < 0 || ageMin > 30 * 24 * 60) return
+            fallbackLat = loc.latitude
+            fallbackLon = loc.longitude
+            fallbackAgeMin = ageMin
+            PelengLog.log(
+                "GPS",
+                "fallback system age=" + ageMin + "m lat=" + loc.latitude + " lon=" + loc.longitude,
+            )
+        } catch (_: SecurityException) {
+        }
+    }
+
     private fun startPreview() {
         if (previewRegistered || NavState.flow.value.active || NavigationService.isRunning) return
         PelengLog.log("GPS", "preview start")
@@ -549,6 +596,21 @@ class MainActivity : ComponentActivity() {
         if (previewEngine == 0L) previewEngine = TrustBridge.create()
         val lm = getSystemService(LocationManager::class.java) ?: return
         previewLm = lm
+        PelengLog.log("GPS", "provider enabled=" + lm.isProviderEnabled(LocationManager.GPS_PROVIDER))
+        try {
+            val last = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            if (last == null) {
+                PelengLog.log("GPS", "last known: none")
+            } else {
+                val age = (SystemClock.elapsedRealtimeNanos() - last.elapsedRealtimeNanos) / 1_000_000_000L
+                PelengLog.log(
+                    "GPS",
+                    "last known age=" + age + "s lat=" + last.latitude +
+                        " lon=" + last.longitude + " acc=" + last.accuracy,
+                )
+            }
+        } catch (_: SecurityException) {
+        }
         try {
             lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, previewListener, Looper.getMainLooper())
             lm.registerGnssStatusCallback(previewGnss, Handler(Looper.getMainLooper()))
@@ -737,6 +799,9 @@ private fun PelengScreen(
     packageReady: Boolean,
     hasLocation: Boolean,
     needsPrecise: Boolean,
+    fallbackLat: Double?,
+    fallbackLon: Double?,
+    fallbackAgeMin: Int?,
     follow: Boolean,
     recenterTick: Int,
     map: MapLibreMap?,
@@ -771,6 +836,16 @@ private fun PelengScreen(
     val resultsScroll = rememberScrollState()
     LaunchedEffect(result) { resultsScroll.scrollTo(0) }
     val trust = TrustStateUi.of(snap.state)
+    var noFixLong by remember { mutableStateOf(false) }
+    LaunchedEffect(snap.lat) {
+        if (snap.lat == null) {
+            noFixLong = false
+            delay(60_000)
+            noFixLong = true
+        } else {
+            noFixLong = false
+        }
+    }
 
     LaunchedEffect(query) {
         val q = query.trim()
@@ -787,37 +862,48 @@ private fun PelengScreen(
         searching = false
     }
 
-    var autoCentered by remember { mutableStateOf(false) }
+    var centeredLive by remember { mutableStateOf(false) }
+    var centeredFallback by remember { mutableStateOf(false) }
     var handledRecenter by remember { mutableStateOf(0) }
     LaunchedEffect(
         styleReady, map, snap.lat, snap.lon, snap.state, follow, snap.active, recenterTick,
+        fallbackLat, fallbackLon,
     ) {
         val m = map ?: return@LaunchedEffect
         if (!styleReady) return@LaunchedEffect
-        val lat = snap.lat ?: return@LaunchedEffect
-        val lon = snap.lon ?: return@LaunchedEffect
-        PelengMap.updateSelf(m, lat, lon, hex(trust.color))
+        val live = snap.lat != null && snap.lon != null
+        val lat = snap.lat ?: fallbackLat ?: return@LaunchedEffect
+        val lon = snap.lon ?: fallbackLon ?: return@LaunchedEffect
+        PelengMap.updateSelf(m, lat, lon, if (live) hex(trust.color) else hex(Tokens.idle))
         if (!follow) return@LaunchedEffect
         val wantsRecenter = recenterTick != handledRecenter
         if (wantsRecenter) handledRecenter = recenterTick
-        if (wantsRecenter || !autoCentered) {
+        val needCenter = wantsRecenter ||
+            (live && !centeredLive) ||
+            (!live && !centeredFallback)
+        if (needCenter) {
             m.animateCamera(
                 CameraUpdateFactory.newCameraPosition(
                     CameraPosition.Builder()
                         .target(LatLng(lat, lon))
-                        .zoom(16.5)
+                        .zoom(if (live) 17.0 else 16.0)
                         .tilt(45.0)
                         .build()
                 ),
                 500,
             )
-            autoCentered = true
-            PelengLog.log("GPS", "camera centered on fix")
-        } else if (snap.active) {
+            if (live) {
+                centeredLive = true
+                PelengLog.log("GPS", "auto-zoom live lat=" + lat + " lon=" + lon)
+            } else {
+                centeredFallback = true
+                PelengLog.log("GPS", "auto-zoom last known lat=" + lat + " lon=" + lon)
+            }
+        } else if (snap.active && live) {
             m.cameraPosition = CameraPosition.Builder(m.cameraPosition)
                 .target(LatLng(lat, lon))
                 .tilt(45.0)
-                .zoom(16.5)
+                .zoom(17.0)
                 .build()
         }
     }
@@ -948,10 +1034,33 @@ private fun PelengScreen(
             }
 
             if (snap.lat == null) {
+                val satsText = if (snap.satsAll > 0) {
+                    "СПУТНИКИ: " + snap.satsAll + " ВИДНО · " + snap.sats + " В ФИКСЕ"
+                } else {
+                    "СПУТНИКИ: ПОИСК"
+                }
+                if (fallbackAgeMin != null) {
+                    BasicText(
+                        "ПОСЛЕДНЯЯ ПОЗИЦИЯ: " + ageLabel(fallbackAgeMin),
+                        style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.warn),
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
+                }
                 BasicText(
-                    "ЖДУ GPS · ПЕРВЫЙ ФИКС БЕЗ СЕТИ: ДО 2–4 МИН",
+                    satsText,
                     style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.idle),
                     modifier = Modifier.padding(top = 6.dp)
+                )
+                BasicText(
+                    if (noFixLong) {
+                        "ФИКСА НЕТ · НУЖНО ОТКРЫТОЕ НЕБО"
+                    } else {
+                        "ЖДУ GPS · ПЕРВЫЙ ФИКС БЕЗ СЕТИ: ДО 2–4 МИН"
+                    },
+                    style = MonoSmall.copy(
+                        fontSize = 9.sp,
+                        color = if (noFixLong) Tokens.warn else Tokens.idle,
+                    ),
                 )
                 BasicText(
                     "PELENG: ТОЛЬКО GPS",
@@ -1204,6 +1313,13 @@ private fun RouteRow(option: RouteOption, selected: Boolean, onClick: () -> Unit
             ),
         )
     }
+}
+
+private fun ageLabel(minutes: Int): String = when {
+    minutes < 1 -> "ТОЛЬКО ЧТО"
+    minutes < 60 -> minutes.toString() + " МИН НАЗАД"
+    minutes < 48 * 60 -> (minutes / 60).toString() + " Ч НАЗАД"
+    else -> (minutes / (24 * 60)).toString() + " ДН НАЗАД"
 }
 
 private fun minutesRange(timeS: Double): String {
