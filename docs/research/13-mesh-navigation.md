@@ -111,3 +111,27 @@
 - https://github.com/meshcore-dev/MeshCore
 - https://reticulum.network/manual/
 - https://heltec.org/project/wifi-lora-32-v4/
+
+## Проверено на MeshCoreTel (2026-12-04)
+
+Регион MOW, страница радионастроек:
+
+| Параметр | Значение |
+|---|---|
+| Частота | 868.731 МГц |
+| Полоса | 62.5 кГц |
+| Spreading Factor | 7 |
+| Coding Rate | 7 |
+| Хэш пути | 2 байта |
+| Регион / локальные | MOW — Москва / ru |
+
+Нода владельца `A5BBE815…24FFB` («UVAO MARYNO 3», Heltec V4.3 OLED):
+
+- прошивка `v1.16.0-meshcoretel-observer-20260806-050001-460d254f` — **observer**;
+- аптайм 45 д 13 ч, батарея 4.26 В, шум −88 дБм, ошибки 0;
+- 7 связей, соседи на 0.4–8.8 км (UVAO Maryno 2, BR33, Perovskoe2 и др.).
+
+Следствие: observer/repeater не отдаёт companion-протокол по BLE. Для 0.8 нужна вторая
+такая же нода, прошитая **companion**-прошивкой MeshCore с теми же региональными
+параметрами. Репитер остаётся как есть — его перепрошивка сломала бы покрытие.
+
