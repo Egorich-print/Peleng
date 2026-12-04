@@ -72,6 +72,8 @@ import dev.peleng.app.log.PelengLog
 import dev.peleng.app.log.SensorRecorder
 import dev.peleng.app.map.PelengMap
 import dev.peleng.app.nav.Geo
+import dev.peleng.app.nav.MetroItinerary
+import dev.peleng.app.nav.MetroRouter
 import dev.peleng.app.nav.NavSnapshot
 import dev.peleng.app.nav.NavState
 import java.io.File
@@ -112,6 +114,7 @@ class MainActivity : ComponentActivity() {
     private var recenterTick by mutableStateOf(0)
     private var route by mutableStateOf<RouteOption?>(null)
     private var routes by mutableStateOf<List<RouteOption>>(emptyList())
+    private var metro by mutableStateOf<MetroItinerary?>(null)
     private var avoidStairs by mutableStateOf(false)
     private var busy by mutableStateOf(false)
     private var message by mutableStateOf<String?>(null)
@@ -337,6 +340,7 @@ class MainActivity : ComponentActivity() {
                 onSelect = { place -> select(place) },
                 onRoute = { place -> buildRoutes(place) },
                 routes = routes,
+                metro = metro,
                 avoidStairs = avoidStairs,
                 onAvoidStairs = { value ->
                     avoidStairs = value
@@ -373,6 +377,7 @@ class MainActivity : ComponentActivity() {
                 onClearRoute = {
                     route = null
                     routes = emptyList()
+                    metro = null
                     selected = null
                     NavState.destination(null, null, null, null)
                     mapState?.let {
@@ -574,6 +579,8 @@ class MainActivity : ComponentActivity() {
         }
         selected = place
         route = null
+        routes = emptyList()
+        metro = null
         follow = false
         NavState.destination(place.name, place.lat, place.lon, null)
         val m = mapState ?: return
@@ -587,6 +594,7 @@ class MainActivity : ComponentActivity() {
         manualLon = lon
         route = null
         routes = emptyList()
+        metro = null
         message = "МОЁ МЕСТО УКАЗАНО ВРУЧНУЮ"
         PelengLog.log("GPS", "manual place lat=" + lat + " lon=" + lon)
     }
@@ -828,6 +836,20 @@ class MainActivity : ComponentActivity() {
                             String.format("%.0f", it.stairsM) + " cross=" + it.crossings
                     },
             )
+            val walkMinutes = options.minOf { it.timeS } / 60.0
+            val itinerary = withContext(Dispatchers.Default) {
+                try {
+                    MetroRouter.route(applicationContext, startLat, startLon, place.lat, place.lon)
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            metro = itinerary?.takeIf { it.minutes > 0 && it.minutes + 2.0 < walkMinutes }
+            PelengLog.log(
+                "ROUTE",
+                "metro=" + (metro?.minutes ?: -1) + " legs=" + (metro?.legs?.size ?: 0) +
+                    " walkMin=" + walkMinutes.toInt(),
+            )
             selected = place
             routes = options
             val chosen = if (keepSelection) {
@@ -892,6 +914,7 @@ private fun PelengScreen(
     onSelect: (Place) -> Unit,
     onRoute: (Place) -> Unit,
     routes: List<RouteOption>,
+    metro: MetroItinerary?,
     avoidStairs: Boolean,
     onAvoidStairs: (Boolean) -> Unit,
     onSelectRoute: (RouteOption) -> Unit,
@@ -1245,6 +1268,25 @@ private fun PelengScreen(
                                 onClick = { onSelectRoute(option) },
                             )
                         }
+                        metro?.let { plan ->
+                            Spacer(Modifier.height(10.dp))
+                            BasicText(
+                                "МЕТРО · " + plan.minutes + " МИН · " + metroTransfers(plan.transfers),
+                                style = Mono.copy(color = Tokens.path, fontSize = 12.sp),
+                            )
+                            plan.legs.forEach { leg ->
+                                BasicText(
+                                    leg.line.substringBefore(":") + ": " + leg.from + " → " +
+                                        leg.to + " · " + leg.stops + " ОСТ.",
+                                    style = MonoSmall.copy(fontSize = 9.sp),
+                                )
+                            }
+                            BasicText(
+                                "ПЕШКОМ " + plan.accessM + "/" + plan.egressM +
+                                    " М · ПЛАН, ВЕДЕНИЕ ПОКА ПЕШКОМ",
+                                style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.idle),
+                            )
+                        }
                         Spacer(Modifier.height(6.dp))
                         BasicText(
                             "ИЗБЕГАТЬ ЛЕСТНИЦ: " + if (avoidStairs) "ДА" else "НЕТ",
@@ -1399,6 +1441,12 @@ private fun RouteRow(option: RouteOption, selected: Boolean, onClick: () -> Unit
             ),
         )
     }
+}
+
+private fun metroTransfers(n: Int): String = when (n) {
+    0 -> "БЕЗ ПЕРЕСАДОК"
+    1 -> "1 ПЕРЕСАДКА"
+    else -> n.toString() + " ПЕРЕСАДКИ"
 }
 
 private fun ageLabel(minutes: Int): String = when {

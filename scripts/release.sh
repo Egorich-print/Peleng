@@ -35,7 +35,7 @@ python3 - "$ROOT/data/pkg" "$ZIP" "$PKG_NAME" "$PKG_VERSION" <<'PY'
 import hashlib, json, os, sys, time, zipfile
 
 src, out, name, version = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
-files = ["moscow.pmtiles", "places.db", "walk.bin", "metro.geojson"]
+files = ["moscow.pmtiles", "places.db", "walk.bin", "metro.geojson", "metro.lines.json"]
 meta = {}
 for f in files:
     path = os.path.join(src, f)

@@ -23,7 +23,7 @@ import java.util.zip.ZipInputStream
  */
 object PackageInstaller {
     private val REQUIRED = listOf("manifest.json", "moscow.pmtiles", "places.db", "walk.bin")
-    private val OPTIONAL = listOf("metro.geojson")
+    private val OPTIONAL = listOf("metro.geojson", "metro.lines.json")
     private val ALL = REQUIRED + OPTIONAL
 
     data class Info(val name: String, val bbox: String, val bytes: Long)
@@ -74,7 +74,7 @@ object PackageInstaller {
                             zip.copyTo(out, 1 shl 20)
                         }
                         seen++
-                        progress(seen / 5f * 0.7f, "РАСПАКОВКА " + seen + "/5")
+                        progress(seen / 6f * 0.7f, "РАСПАКОВКА " + seen + "/6")
                     }
                     zip.closeEntry()
                 }
@@ -119,7 +119,7 @@ object PackageInstaller {
                 }
                 total += f.length()
                 checked++
-                progress(0.7f + checked / 4f * 0.29f, "ПРОВЕРКА " + name)
+                progress(0.7f + checked / 5f * 0.29f, "ПРОВЕРКА " + name)
             }
 
             if (old.exists()) old.deleteRecursively()

@@ -102,7 +102,9 @@ class SearchDb(private val file: File) {
             }
             .sortedByDescending { it.second }
             .map { it.first }
-            .distinctBy { it.name to (it.lat * 1e6).toLong() }
+            .distinctBy {
+                if (it.kind == "metro") it.name else it.name + "|" + (it.lat * 1e6).toLong()
+            }
             .take(limit)
         val out = SearchResult(ranked, corrected)
         val elapsed = (System.nanoTime() - started) / 1_000_000
@@ -134,53 +136,65 @@ class SearchDb(private val file: File) {
         } else {
             "name, kind, prio, lat, lon, text, '', '', ''"
         }
-        val sql = "SELECT " + columns + " FROM places WHERE places MATCH ? LIMIT 300"
-        val rows = ArrayList<Hit>(64)
-        try {
-            open()?.rawQuery(sql, arrayOf(token + "*"))?.use { c ->
-                while (c.moveToNext()) {
-                    val text = c.getString(5) ?: ""
-                    val words = words(text)
-                    var matchedAll = true
-                    var exact = true
-                    for (g in groups) {
-                        var prefixHit = false
-                        var exactHit = false
-                        for (w in words) {
-                            for (alt in g) {
-                                if (w.startsWith(alt)) {
-                                    prefixHit = true
-                                    if (w == alt) exactHit = true
+        val rows = ArrayList<Hit>(96)
+        val seen = HashSet<String>(128)
+
+        fun exec(sql: String) {
+            try {
+                open()?.rawQuery(sql, arrayOf(token + "*"))?.use { c ->
+                    while (c.moveToNext()) {
+                        val text = c.getString(5) ?: ""
+                        val words = words(text)
+                        var matchedAll = true
+                        var exact = true
+                        for (g in groups) {
+                            var prefixHit = false
+                            var exactHit = false
+                            for (w in words) {
+                                for (alt in g) {
+                                    if (w.startsWith(alt)) {
+                                        prefixHit = true
+                                        if (w == alt) exactHit = true
+                                    }
                                 }
                             }
+                            if (!prefixHit) {
+                                matchedAll = false
+                                break
+                            }
+                            if (!exactHit) exact = false
                         }
-                        if (!prefixHit) {
-                            matchedAll = false
-                            break
-                        }
-                        if (!exactHit) exact = false
-                    }
-                    if (!matchedAll) continue
-                    rows.add(
-                        Hit(
-                            Place(
-                                name = c.getString(0) ?: continue,
-                                kind = c.getString(1) ?: "",
-                                lat = c.getDouble(3),
-                                lon = c.getDouble(4),
-                                street = c.getString(6) ?: "",
-                                house = c.getString(7) ?: "",
-                                city = c.getString(8) ?: "",
-                                prio = c.getInt(2),
-                            ),
-                            exact,
+                        if (!matchedAll) continue
+                        val name = c.getString(0) ?: continue
+                        val lat = c.getDouble(3)
+                        val lon = c.getDouble(4)
+                        val key = name + "|" + (lat * 1e6).toLong() + "|" + (lon * 1e6).toLong()
+                        if (!seen.add(key)) continue
+                        rows.add(
+                            Hit(
+                                Place(
+                                    name = name,
+                                    kind = c.getString(1) ?: "",
+                                    lat = lat,
+                                    lon = lon,
+                                    street = c.getString(6) ?: "",
+                                    house = c.getString(7) ?: "",
+                                    city = c.getString(8) ?: "",
+                                    prio = c.getInt(2),
+                                ),
+                                exact,
+                            )
                         )
-                    )
+                    }
                 }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
-            return emptyList()
         }
+
+        // A common prefix ("авиамоторная") matches hundreds of rows; metro and
+        // addresses sit at the end of the table and would be cut by LIMIT.
+        exec("SELECT " + columns + " FROM places WHERE places MATCH ? AND prio <= 1 LIMIT 300")
+        exec("SELECT " + columns + " FROM places WHERE places MATCH ? LIMIT 300")
         return rows
     }
 

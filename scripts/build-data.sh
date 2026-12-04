@@ -30,14 +30,14 @@ java -Xmx6g -jar "$ROOT/data/tools/planetiler.jar" custom \
 
 echo "== metro overlay"
 cargo run --release --manifest-path "$ROOT/Cargo.toml" -p peleng-transit -- \
-  --pbf "$PBF" --out "$OUT/metro.geojson"
+  --pbf "$PBF" --out "$OUT/metro.geojson" --lines "$OUT/metro.lines.json"
 
 python3 - "$OUT" "$PKG_VERSION" <<'PY'
 import hashlib, json, os, sys, time
 out = sys.argv[1]
 version = int(sys.argv[2])
 files = {}
-for name in ("moscow.pmtiles", "places.db", "walk.bin", "metro.geojson"):
+for name in ("moscow.pmtiles", "places.db", "walk.bin", "metro.geojson", "metro.lines.json"):
     p = os.path.join(out, name)
     h = hashlib.sha256()
     with open(p, "rb") as f:
