@@ -2,7 +2,7 @@
 package dev.peleng.app.data
 
 import android.database.sqlite.SQLiteDatabase
-import android.util.Log
+import dev.peleng.app.log.PelengLog
 import dev.peleng.app.nav.Geo
 import java.io.File
 
@@ -106,8 +106,8 @@ class SearchDb(private val file: File) {
             .take(limit)
         val out = SearchResult(ranked, corrected)
         val elapsed = (System.nanoTime() - started) / 1_000_000
-        Log.d(
-            "PelengSearch",
+        PelengLog.log(
+            "SEARCH",
             "q=" + input + " ms=" + elapsed + " hits=" + out.items.size +
                 (if (corrected != null) " fix=" + corrected else "") +
                 " top=" + out.items.take(3).joinToString(";") { it.name + "/" + it.kind },

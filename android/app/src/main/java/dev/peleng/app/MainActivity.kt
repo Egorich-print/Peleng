@@ -65,6 +65,8 @@ import dev.peleng.app.data.PackageStore
 import dev.peleng.app.data.Place
 import dev.peleng.app.data.SearchDb
 import dev.peleng.app.data.SearchResult
+import dev.peleng.app.log.PelengLog
+import dev.peleng.app.log.SensorRecorder
 import dev.peleng.app.map.PelengMap
 import dev.peleng.app.nav.Geo
 import dev.peleng.app.nav.NavSnapshot
@@ -139,6 +141,11 @@ class MainActivity : ComponentActivity() {
                 if (status.usedInFix(i)) used++
             }
             NavState.quality(used)
+            PelengLog.log(
+                "GNSS",
+                "sats=" + status.satelliteCount + " used=" + used +
+                    " cn0=" + String.format(java.util.Locale.US, "%.1f", previewCn0),
+            )
         }
     }
 
@@ -151,9 +158,10 @@ class MainActivity : ComponentActivity() {
                 @Suppress("DEPRECATION")
                 location.isFromMockProvider
             }
+            val t = location.elapsedRealtimeNanos / 1_000_000
             val packed = TrustBridge.update(
                 previewEngine,
-                location.elapsedRealtimeNanos / 1_000_000,
+                t,
                 location.latitude,
                 location.longitude,
                 if (location.hasAccuracy()) location.accuracy.toDouble() else 50.0,
@@ -166,6 +174,13 @@ class MainActivity : ComponentActivity() {
             val lat = TrustBridge.lat(previewEngine).takeUnless { it.isNaN() }
             val lon = TrustBridge.lon(previewEngine).takeUnless { it.isNaN() }
             NavState.engine(state, accepted == 1, reason, lat, lon, location.accuracy)
+            PelengLog.log(
+                "FIX",
+                "t=" + t + " lat=" + location.latitude + " lon=" + location.longitude +
+                    " acc=" + location.accuracy + " mock=" + mock +
+                    " cn0=" + String.format(java.util.Locale.US, "%.1f", previewCn0) +
+                    " gate=" + state + " accepted=" + accepted + " reason=" + reason,
+            )
         }
 
         @Deprecated("Deprecated in API 29")
@@ -189,6 +204,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PelengLog.init(this)
+        PelengLog.log(
+            "APP",
+            "onCreate extras=" + (intent?.extras?.keySet()?.joinToString(",") ?: "-"),
+        )
         hasLocation = fineLocationGranted
         packageLabel = PackageStore.packageName(this)
         val testZip = intent?.getStringExtra("importZip")
@@ -266,6 +286,7 @@ class MainActivity : ComponentActivity() {
                 installProgress = installProgress,
                 installStage = installStage,
                 installError = installError,
+                onExportLogs = { exportLogs() },
                 onImport = {
                     zipPicker.launch(
                         arrayOf(
@@ -295,12 +316,16 @@ class MainActivity : ComponentActivity() {
                     if (!fineLocationGranted) {
                         launcher.launch(requiredPermissions())
                     } else {
+                        PelengLog.log("NAV", "start requested")
                         follow = true
                         stopPreview()
+                        SensorRecorder.start(this@MainActivity)
                         NavigationService.start(this@MainActivity)
                     }
                 },
                 onStop = {
+                    PelengLog.log("NAV", "stop requested")
+                    SensorRecorder.stop()
                     NavigationService.stop(this@MainActivity)
                     window.decorView.postDelayed({
                         if (!NavState.flow.value.active) startPreview()
@@ -339,6 +364,12 @@ class MainActivity : ComponentActivity() {
             }, 2500)
         }
 
+        if (intent?.getBooleanExtra("exportLogs", false) == true) {
+            intent?.removeExtra("exportLogs")
+            PelengLog.log("APP", "export requested by intent")
+            window.decorView.postDelayed({ exportLogs() }, 2500)
+        }
+
         if (testZip != null) {
             window.decorView.postDelayed({
                 val f = File(getExternalFilesDir(null), testZip)
@@ -362,11 +393,15 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         mapView.onResume()
         hasLocation = fineLocationGranted
+        PelengLog.log("APP", "onResume fine=" + fineLocationGranted)
+        SensorRecorder.start(this)
         if (fineLocationGranted && !NavState.flow.value.active) startPreview()
     }
 
     override fun onPause() {
+        PelengLog.log("APP", "onPause")
         stopPreview()
+        SensorRecorder.stop()
         mapView.onPause()
         super.onPause()
     }
@@ -402,6 +437,7 @@ class MainActivity : ComponentActivity() {
 
     private fun importZip(uri: Uri) {
         if (installing) return
+        PelengLog.log("PKG", "import uri=" + uri)
         installing = true
         installProgress = 0f
         installStage = "ПОДГОТОВКА"
@@ -421,9 +457,11 @@ class MainActivity : ComponentActivity() {
             installing = false
             result.onSuccess { info ->
                 packageLabel = info.name
+                PelengLog.log("PKG", "installed " + info.name + " bbox=" + info.bbox + " bytes=" + info.bytes)
                 Toast.makeText(this@MainActivity, "Пакет установлен: " + info.name, Toast.LENGTH_LONG).show()
                 recreate()
             }.onFailure { e ->
+                PelengLog.log("PKG", "import failed: " + (e.message ?: e.toString()))
                 installError = e.message ?: "неизвестная ошибка"
             }
         }
@@ -450,15 +488,18 @@ class MainActivity : ComponentActivity() {
             installing = false
             result.onSuccess { info ->
                 packageLabel = info.name
+                PelengLog.log("PKG", "installed " + info.name + " bbox=" + info.bbox + " bytes=" + info.bytes)
                 Toast.makeText(this@MainActivity, "Пакет установлен: " + info.name, Toast.LENGTH_LONG).show()
                 recreate()
             }.onFailure { e ->
+                PelengLog.log("PKG", "import failed: " + (e.message ?: e.toString()))
                 installError = e.message ?: "неизвестная ошибка"
             }
         }
     }
 
     private fun select(place: Place) {
+        PelengLog.log("SELECT", place.name + " " + place.kind + " " + place.lat + "," + place.lon)
         centeredOnFix = true
         val s = NavState.flow.value
         routeOrigin = if (s.lat != null && s.lon != null) {
@@ -478,6 +519,7 @@ class MainActivity : ComponentActivity() {
 
     private fun startPreview() {
         if (previewRegistered || NavState.flow.value.active) return
+        PelengLog.log("GPS", "preview start")
         if (!fineLocationGranted) return
         if (previewEngine == 0L) previewEngine = TrustBridge.create()
         val lm = getSystemService(LocationManager::class.java) ?: return
@@ -492,6 +534,7 @@ class MainActivity : ComponentActivity() {
 
     private fun stopPreview() {
         if (!previewRegistered) return
+        PelengLog.log("GPS", "preview stop")
         previewRegistered = false
         try {
             previewLm?.removeUpdates(previewListener)
@@ -505,15 +548,43 @@ class MainActivity : ComponentActivity() {
 
     private fun graph(): Long {
         if (graphHandle == 0L) {
-            val file = PackageStore.walkGraph(this) ?: return 0L
+            val file = PackageStore.walkGraph(this) ?: run {
+                PelengLog.log("ROUTE", "walk.bin missing")
+                return 0L
+            }
             graphHandle = RouteBridge.openGraph(file.path)
+            PelengLog.log(
+                "ROUTE",
+                "graph open handle=" + graphHandle + " version=" +
+                    (if (graphHandle != 0L) RouteBridge.graphVersion(graphHandle) else 0),
+            )
         }
         return graphHandle
+    }
+
+    private fun exportLogs() {
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.IO) { PelengLog.export(this@MainActivity) }
+            result.onSuccess { file ->
+                PelengLog.log("LOG", "exported " + file.path)
+                message = "ЛОГИ: " + file.path
+                Toast.makeText(this@MainActivity, "Логи: " + file.path, Toast.LENGTH_LONG).show()
+            }.onFailure { e ->
+                PelengLog.log("LOG", "export failed: " + (e.message ?: e.toString()))
+                message = "ОШИБКА ЭКСПОРТА: " + (e.message ?: "?")
+            }
+        }
     }
 
     private fun buildRoutes(place: Place, keepSelection: Boolean = false) {
         if (busy) return
         busy = true
+        PelengLog.log(
+            "ROUTE",
+            "start " + place.name + " avoidStairs=" + avoidStairs +
+                " from=" + (NavState.flow.value.lat ?: routeOrigin?.first) +
+                "," + (NavState.flow.value.lon ?: routeOrigin?.second),
+        )
         message = null
         val snap = NavState.flow.value
         val startLat = snap.lat ?: routeOrigin?.first ?: 55.7539
@@ -586,8 +657,8 @@ class MainActivity : ComponentActivity() {
             if (stairs && options.none { it.stairsM == 0.0 }) {
                 message = "ОБХОДА БЕЗ ЛЕСТНИЦ НЕТ"
             }
-            android.util.Log.i(
-                "PelengRoute",
+            PelengLog.log(
+                "ROUTE",
                 "avoidStairs=" + stairs + " routes=" +
                     options.joinToString(";") {
                         it.label + " " + String.format("%.0f", it.lengthM) + "m " +
@@ -646,6 +717,7 @@ private fun PelengScreen(
     installStage: String,
     installError: String?,
     onImport: () -> Unit,
+    onExportLogs: () -> Unit,
     search: (String, Double?, Double?) -> SearchResult,
     onRequestPermissions: () -> Unit,
     onSelect: (Place) -> Unit,
@@ -978,6 +1050,15 @@ private fun PelengScreen(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    PButton("ЭКСПОРТ ЛОГОВ", Tokens.line, Tokens.paper, onClick = onExportLogs)
+                    Spacer(Modifier.weight(1f))
+                    BasicText(
+                        "ЛОГИ: КООРДИНАТЫ, БЕЗ СЕТИ",
+                        style = MonoSmall.copy(fontSize = 9.sp, color = Tokens.idle),
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     BasicText("© OPENSTREETMAP · ODbL 1.0", style = MonoSmall.copy(fontSize = 9.sp))
                     Spacer(Modifier.weight(1f))

@@ -17,6 +17,8 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import dev.peleng.app.core.TrustBridge
+import dev.peleng.app.log.PelengLog
+import dev.peleng.app.log.SensorRecorder
 
 /**
  * Foreground service of type `location`.
@@ -47,6 +49,7 @@ class NavigationService : Service(), LocationListener {
     private var cn0 = 32.0
     private var lastLocation: Location? = null
     private var running = false
+    private var lastState = -1
 
     private val gnss = object : GnssStatus.Callback() {
         override fun onSatelliteStatusChanged(status: GnssStatus) {
@@ -63,6 +66,11 @@ class NavigationService : Service(), LocationListener {
                 if (status.usedInFix(i)) used++
             }
             NavState.quality(used)
+            PelengLog.log(
+                "GNSS",
+                "sats=" + status.satelliteCount + " used=" + used +
+                    " cn0=" + String.format(java.util.Locale.US, "%.1f", cn0),
+            )
         }
     }
 
@@ -76,6 +84,8 @@ class NavigationService : Service(), LocationListener {
 
     override fun onCreate() {
         super.onCreate()
+        PelengLog.init(this)
+        PelengLog.log("NAV", "service created")
         lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         CompassNotification.channel(this)
         engine = TrustBridge.create()
@@ -101,6 +111,8 @@ class NavigationService : Service(), LocationListener {
             return
         }
         running = true
+        PelengLog.log("NAV", "foreground start")
+        SensorRecorder.start(this)
         NavState.active(true)
         try {
             startForeground(
@@ -130,6 +142,8 @@ class NavigationService : Service(), LocationListener {
     }
 
     private fun stopNavigation() {
+        PelengLog.log("NAV", "foreground stop")
+        SensorRecorder.stop()
         running = false
         handler.removeCallbacks(ticker)
         try {
@@ -154,6 +168,10 @@ class NavigationService : Service(), LocationListener {
         val lat = TrustBridge.lat(engine).takeUnless { it.isNaN() }
         val lon = TrustBridge.lon(engine).takeUnless { it.isNaN() }
         NavState.engine(state, accepted == 1, reason, lat, lon, lastLocation?.accuracy ?: 0f)
+        if (state != lastState) {
+            PelengLog.log("TICK", "state=" + state + " accepted=" + accepted + " reason=" + reason + " lat=" + lat + " lon=" + lon)
+            lastState = state
+        }
         publish(packed)
     }
 
@@ -203,6 +221,13 @@ class NavigationService : Service(), LocationListener {
         val lat = TrustBridge.lat(engine).takeUnless { it.isNaN() }
         val lon = TrustBridge.lon(engine).takeUnless { it.isNaN() }
         NavState.engine(state, accepted == 1, reason, lat, lon, location.accuracy)
+        PelengLog.log(
+            "FIX",
+            "t=" + t + " lat=" + location.latitude + " lon=" + location.longitude +
+                " acc=" + location.accuracy + " mock=" + mock + " cn0=" + cn0 +
+                " speed=" + location.speed + " bearing=" + location.bearing +
+                " gate=" + state + " accepted=" + accepted + " reason=" + reason,
+        )
         publish(packed)
     }
 

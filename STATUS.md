@@ -1,5 +1,37 @@
 # STATUS — Peleng
 
+## 2026-12-04 — 0.6.1: диагностические логи и экспорт в «Загрузки»
+
+**Сделано**
+
+- PelengLog: app.log (BOOT, GPS, GNSS, FIX, TICK, NAV, SEARCH, SELECT, ROUTE,
+  PKG, LOG) и sensors.log (ACC, GYR, ROT, PRS, STEP, STEPS), ротация по 2 МБ.
+- SensorRecorder: акселерометр, гироскоп и rotation vector ~10 Гц с батчингом;
+  старт и в Activity, и в foreground-сервисе.
+- Экспорт ZIP: кнопка «ЭКСПОРТ ЛОГОВ» и intent --ez exportLogs true; Android 10+
+  пишет в Download/Peleng через MediaStore, 8–9 — во внешний каталог приложения.
+- В архив входит device.txt: сборка, разрешения, размеры файлов пакета и manifest.
+
+**Проверено на эмуляторе API 34**
+
+- Экспорт создал peleng-logs-20261204-1424.zip (30 217 Б); внутри app.log,
+  sensors.log (1 036 строк IMU) и device.txt.
+- В app.log: BOOT с моделью и FINE/COARSE/NOTIF=true, GNSS sats=6 used=0,
+  FIX с gate/accepted/reason, SEARCH q=… ms=…, ROUTE с тремя профилями.
+- Строка «LOG export -> …» попадает внутрь архива.
+- APK 0.6.1: 21 931 247 Б, SHA-256
+  4d57dcef025d6def71593c6cd29c7a3d714ee497115f068ed3ddf0bcc60a393e
+  (versionCode 10). Пакет данных v5 не менялся.
+
+**Не проверено**
+
+- Физическое устройство: объём лога и расход сенсоров за 30 минут.
+- MediaStore на прошивке без GMS.
+
+**Публикация**
+
+- 0.6.1 не опубликована: нужен ответ владельца. 0.6.0 — на GitHub.
+
 ## 2026-12-04 — 0.6.0: адресная база v2, три маршрута, честный GPS
 
 **Сделано**
